@@ -70,5 +70,5 @@ em++ $LINKOPT "$OBJ"/*.o -o "$OUT/snes9x.js" \
   -sFORCE_FILESYSTEM
 # the app loads the core as core/snes9x.js?v=<this>, so a browser or proxy can never pair a cached
 # snes9x.js with a newer snes9x.wasm (their exports must match)
-sha256sum "$OUT/snes9x.js" "$OUT/snes9x.wasm" | sha256sum | cut -c1-16 > "$OUT/version.txt"
+(cd "$OUT" && sha256sum snes9x.js snes9x.wasm) | sha256sum | cut -c1-16 > "$OUT/version.txt"   # same for any OUT
 ls -la "$OUT"/snes9x.* "$OUT/version.txt"
