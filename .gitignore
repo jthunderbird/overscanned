@@ -1,0 +1,13 @@
+build/
+node_modules/
+*.ppm
+/layers/
+.DS_Store
+
+roms/*
+!roms/README.txt
+saves/
+certs/
+.env
+__pycache__/
+gamepad-e2e.png

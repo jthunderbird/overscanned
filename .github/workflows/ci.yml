@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EMSDK_IMAGE: emscripten/emsdk:7.0.5
+
+jobs:
+  check:
+    name: Build core and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax-check the JavaScript
+        run: |
+          find server tools web/public/js -name '*.mjs' -o -name '*.js' | grep -v '/core/' | while read -r f; do
+            node --check "$f" || exit 1
+          done
+
+      - name: Test the committed core
+        run: |
+          node tools/headless.mjs web/public/demo/side-demo.sfc 300
+          node tools/headless.mjs web/public/demo/village-demo.sfc 300
+          npm run test:hostpads
+
+      - name: Build the core from source
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src -e OUT=/src/build/core "$EMSDK_IMAGE" bash ./build.sh
+
+      - name: Test the freshly built core
+        run: |
+          cp build/core/* web/public/core/
+          node tools/headless.mjs web/public/demo/side-demo.sfc 300
+
+      - name: Warn if the committed core is out of date
+        run: |
+          git diff --quiet -- web/public/core/version.txt || \
+            echo "::warning::web/public/core differs from a fresh build. Run ./build.sh and commit web/public/core."
+
+      - name: Build the container image
+        run: docker build -t overscanned:ci .

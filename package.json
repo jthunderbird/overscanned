@@ -1,0 +1,17 @@
+{
+  "name": "overscanned",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A SNES emulator (snes9x core in WebAssembly) that renders games as 2.5D dioramas",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.mjs",
+    "build:core": "./build.sh",
+    "build:demos": "python3 tools/make_demo_rom.py web/public/demo/side-demo.sfc && python3 tools/make_topdown_rom.py web/public/demo/village-demo.sfc",
+    "test:headless": "node tools/headless.mjs web/public/demo/side-demo.sfc 600",
+    "test:hostpads": "node tools/hostpads-test.mjs",
+    "test:hidpads": "node tools/hidpads-test.mjs",
+    "test:scene": "node tools/scene-test.mjs"
+  }
+}

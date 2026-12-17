@@ -1,0 +1,9 @@
+.git
+build
+core
+roms
+saves
+certs
+tools
+docs
+*.bundle

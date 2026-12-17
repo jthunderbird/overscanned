@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <meta name="theme-color" content="#161a22">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Overscanned">
+  <title>Overscanned</title>
+  <meta name="description" content="A SNES emulator (snes9x core) that rebuilds every game as a 2.5D diorama in your browser.">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">Over<span>scanned</span></div>
+    <div class="actions">
+      <label class="btn primary" title="Open a .sfc / .smc file from your computer">
+        Open ROM<input id="file" type="file" accept=".sfc,.smc,.swc,.fig,.bin,.zip" hidden>
+      </label>
+      <div class="seg" role="group" aria-label="Demos">
+        <button class="btn" data-demo="side-demo" title="Original homebrew side-scroller scene">Side demo</button>
+        <button class="btn" data-demo="village-demo" title="Original homebrew top-down village">Village demo</button>
+      </div>
+      <!-- TEMPORARY (testing from a device without files): load a game from the server's ROM folder -->
+      <button class="btn" data-test-rom="chrono trigger" title="Temporary test button">Load CT</button>
+      <button class="btn" data-test-rom="final fantasy iii" title="Temporary test button">Load FF3</button>
+      <button class="btn" data-test-rom="legend of zelda" title="Temporary test button">Load Zelda</button>
+      <div class="seg" role="group" aria-label="Render mode">
+        <button class="btn" id="mode-hd" aria-pressed="true">HD</button>
+        <button class="btn" id="mode-classic" aria-pressed="false">Classic</button>
+      </div>
+      <div class="seg" role="group" aria-label="Scene preset">
+        <button class="btn" data-preset="auto" title="Detect side-on vs top-down per scene">Auto</button>
+        <button class="btn" data-preset="side" title="Side-scrollers">Side</button>
+        <button class="btn" data-preset="topdown" title="Top-down RPGs and adventures">Top-down</button>
+        <button class="btn" data-preset="flat" title="Depth only, no tilt">Flat</button>
+      </div>
+      <button class="btn" id="pads-btn" title="Pair and test controllers">🎮 Controllers</button>
+      <button class="btn" id="settings-btn" aria-expanded="false" title="Tune the effect (F1)">Settings</button>
+      <button class="btn icon" id="mute" title="Mute">🔊</button>
+      <button class="btn icon" id="fullscreen" title="Fullscreen (F11)">⛶</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <canvas id="screen"></canvas>
+    <div id="drop" class="overlay">
+      <div class="card">
+        <h1>Overscanned</h1>
+        <p id="pad-status" class="pad-status" role="button" tabindex="0" title="Pair and test controllers">🎮 Connect a controller and press any button, or use the keyboard.</p>
+        <div id="library" class="menu inline"></div>
+        <p class="muted">Add games by putting your own ROM files in the server's <code>roms</code> folder, dropping a file here, or using <b>Open ROM</b>.</p>
+        <table class="keys">
+          <tr><th>D-pad</th><td data-keys="4,5,6,7">Arrow keys</td><th>B / A</th><td data-keys="0,8">Z / X</td></tr>
+          <tr><th>Y / X</th><td data-keys="1,9">A / S</td><th>L / R</th><td data-keys="10,11">Q / W</td></tr>
+          <tr><th>Start</th><td data-keys="3">Enter</td><th>Select</th><td data-keys="2">Shift</td></tr>
+          <tr><th>HD / Classic</th><td>Tab</td><th>Settings</th><td>F1</td></tr>
+          <tr><th>Save / Load state</th><td>F2 / F4</td><th>Menu</th><td>Esc</td></tr>
+        </table>
+        <p class="muted">Controller: <b>Select + Start</b> or the <b>Home</b> button opens the menu (save/load, view, presets, switch game, remap).</p>
+      </div>
+    </div>
+    <div id="menu" class="menu overlay-menu" hidden></div>
+    <div id="controllers" class="overlay-menu" hidden></div>
+    <div id="banner" class="banner" hidden></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <aside id="panel" hidden>
+      <div class="panel-head">
+        <h2>Scene settings</h2>
+        <button class="btn icon" id="panel-close" title="Close">✕</button>
+      </div>
+      <div id="panel-body"></div>
+      <div class="panel-foot">
+        <button class="btn" id="settings-reset">Reset to profile</button>
+        <button class="btn" id="settings-copy" title="Copy these settings as JSON">Copy JSON</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="status">
+    <span id="title">No game loaded</span>
+    <span id="stats"></span>
+  </footer>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

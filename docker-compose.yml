@@ -1,0 +1,26 @@
+# docker compose up -d --build
+# Then open https://<this computer's LAN IP>:35443 on any device on your network.
+# Ports are configurable if something else already uses them (e.g. HTTPS_PORT=9443 docker compose up -d).
+services:
+  overscanned:
+    build: .
+    image: overscanned:latest
+    container_name: overscanned
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-35080}:8080"    # http (fine on this computer via localhost)
+      - "${HTTPS_PORT:-35443}:8443"   # https (needed by other devices for controllers + sound)
+    environment:
+      # This machine's LAN IP (e.g. 192.168.1.50) so the certificate matches it.
+      HOST_IP: ${HOST_IP:-}
+      HOST_NAME: ${HOST_NAME:-}
+      # must equal the host-side https port above, used for the http -> https redirect
+      PUBLIC_HTTPS_PORT: ${HTTPS_PORT:-35443}
+    volumes:
+      - ./roms:/roms:ro       # your own game files (.sfc/.smc/.zip), shown in the in-app library
+      - overscanned-data:/data       # certificate + battery saves + save states
+      - /dev/input:/dev/input:ro  # controllers paired with this machine (read from /dev/input/js*)
+    device_cgroup_rules:
+      - 'c 13:* rmw'          # input devices; the shared directory picks up pads paired later
+volumes:
+  overscanned-data:
