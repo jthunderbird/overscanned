@@ -113,6 +113,9 @@ ROMS_DIR=$(cd "${ROMS_DIR:-roms}" 2>/dev/null && pwd || { mkdir -p roms && cd ro
 VOL_OPTS=ro
 SELINUX=0
 if command -v getenforce >/dev/null 2>&1 && [[ "$(getenforce 2>/dev/null)" == "Enforcing" ]]; then VOL_OPTS=ro,Z; SELINUX=1; fi
+# ROM_UPLOAD=1 ./serve.sh: "Add to library" in the app writes into the ROM folder, so mount it writable
+ROM_UPLOAD=${ROM_UPLOAD:-0}
+if [[ "$ROM_UPLOAD" == 1 ]]; then VOL_OPTS=${VOL_OPTS/ro/rw}; fi
 
 # Controllers paired with this machine: the server reads /dev/input/js* (joystick nodes are
 # world-readable, char major 13). The directory is shared live, so pads paired later appear too.
@@ -130,7 +133,7 @@ $ENGINE build -q -t "$IMAGE" . >/dev/null
 
 $ENGINE run -d --name "$NAME" --restart unless-stopped \
   -p "$HTTP_PORT:8080" -p "$HTTPS_PORT:8443" \
-  -e HOST_IP="$IP" -e HOST_NAME="$(hostname 2>/dev/null || echo localhost)" -e PUBLIC_HTTPS_PORT="$HTTPS_PORT" \
+  -e HOST_IP="$IP" -e HOST_NAME="$(hostname 2>/dev/null || echo localhost)" -e PUBLIC_HTTPS_PORT="$HTTPS_PORT" -e ROM_UPLOAD="$ROM_UPLOAD" \
   -v "$ROMS_DIR:/roms:$VOL_OPTS" -v overscanned-data:/data "${PAD_OPTS[@]}" \
   "$IMAGE" >/dev/null
 

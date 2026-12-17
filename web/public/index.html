@@ -17,19 +17,17 @@
 </head>
 <body>
   <header class="bar">
-    <div class="brand">Over<span>scanned</span></div>
+    <div class="brand" title="Overscanned">
+      <img class="brand-tv" src="img/tv.webp" alt="" width="119" height="48">
+      <img class="brand-word" src="img/wordmark.webp" alt="Overscanned" width="187" height="48">
+    </div>
     <div class="actions">
       <label class="btn primary" title="Open a .sfc / .smc file from your computer">
         Open ROM<input id="file" type="file" accept=".sfc,.smc,.swc,.fig,.bin,.zip" hidden>
       </label>
-      <div class="seg" role="group" aria-label="Demos">
-        <button class="btn" data-demo="side-demo" title="Original homebrew side-scroller scene">Side demo</button>
-        <button class="btn" data-demo="village-demo" title="Original homebrew top-down village">Village demo</button>
-      </div>
-      <!-- TEMPORARY (testing from a device without files): load a game from the server's ROM folder -->
-      <button class="btn" data-test-rom="chrono trigger" title="Temporary test button">Load CT</button>
-      <button class="btn" data-test-rom="final fantasy iii" title="Temporary test button">Load FF3</button>
-      <button class="btn" data-test-rom="legend of zelda" title="Temporary test button">Load Zelda</button>
+      <label class="btn" id="upload-btn" title="Add ROM files to the server's game library" hidden>
+        Add to library<input id="upload" type="file" accept=".sfc,.smc,.swc,.fig,.zip" multiple hidden>
+      </label>
       <div class="seg" role="group" aria-label="Render mode">
         <button class="btn" id="mode-hd" aria-pressed="true">HD</button>
         <button class="btn" id="mode-classic" aria-pressed="false">Classic</button>
@@ -51,10 +49,10 @@
     <canvas id="screen"></canvas>
     <div id="drop" class="overlay">
       <div class="card">
-        <h1>Overscanned</h1>
+        <h1 class="hero"><img src="img/logo-hero.webp" alt="Overscanned" width="439" height="260"></h1>
         <p id="pad-status" class="pad-status" role="button" tabindex="0" title="Pair and test controllers">🎮 Connect a controller and press any button, or use the keyboard.</p>
         <div id="library" class="menu inline"></div>
-        <p class="muted">Add games by putting your own ROM files in the server's <code>roms</code> folder, dropping a file here, or using <b>Open ROM</b>.</p>
+        <p class="muted">Add games by putting your own ROM files in the server's <code>roms</code> folder<span class="upload-note" hidden>, with <b>Add to library</b></span>, or play one without storing it by dropping a file here or using <b>Open ROM</b>.</p>
         <table class="keys">
           <tr><th>D-pad</th><td data-keys="4,5,6,7">Arrow keys</td><th>B / A</th><td data-keys="0,8">Z / X</td></tr>
           <tr><th>Y / X</th><td data-keys="1,9">A / S</td><th>L / R</th><td data-keys="10,11">Q / W</td></tr>

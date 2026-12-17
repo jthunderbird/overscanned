@@ -30,8 +30,9 @@ body {
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
-.brand { font-weight: 700; letter-spacing: 0.04em; }
-.brand span { color: var(--accent); }
+.brand { display: flex; align-items: center; gap: 6px; flex: none; }
+.brand img { display: block; height: 32px; width: auto; }
+.brand .brand-word { height: 30px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-left: auto; }
 
 .btn {
@@ -75,6 +76,8 @@ body {
   padding: 20px 24px;
 }
 .card h1 { margin: 0 0 8px; font-size: 22px; }
+.card h1.hero { margin: -4px 0 4px; text-align: center; line-height: 0; }
+.card h1.hero img { width: min(100%, 360px); height: auto; }
 .card p { margin: 8px 0; }
 .muted { color: var(--muted); }
 .keys { width: 100%; border-collapse: collapse; margin: 12px 0 4px; font-size: 13px; }
@@ -119,7 +122,9 @@ body {
 #stats { font-family: ui-monospace, monospace; }
 
 @media (max-width: 640px) {
-  .brand { display: none; }
+  .brand .brand-tv { display: none; }
+  .brand .brand-word { height: 24px; }
+  .card h1.hero img { width: min(100%, 240px); }
   .actions { margin-left: 0; }
   .btn { padding: 6px 9px; }
 }

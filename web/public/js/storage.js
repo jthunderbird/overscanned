@@ -56,6 +56,12 @@ export async function fetchServerRom(path) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+// Upload a ROM file into the server's library (the server must allow it: info.upload).
+export async function uploadRom(file) {
+  const res = await fetch(`api/rom?name=${encodeURIComponent(file.name)}`, { method: 'PUT', body: file });
+  if (!res.ok) throw new Error((await res.text()) || `upload failed (${res.status})`);
+}
+
 // ---- binary saves
 export async function put(key, value) {
   try { await tx('readwrite', (s) => s.put(value, key)); } catch (e) { console.warn('local save failed', e); }

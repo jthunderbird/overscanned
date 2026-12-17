@@ -31,6 +31,7 @@ Or clone this repository and run it from source as below.
 ```
 
 - Put your own game files (`.sfc`, `.smc`, `.zip`) in `roms/`. They appear in the in-app library.
+- **Add to library** (optional): start the server with `ROM_UPLOAD=1` (`ROM_UPLOAD=1 ./serve.sh`) to add games from the app itself, from any device (toolbar button or the Games list). Files go into the server's `roms/` folder, which must then be writable (`serve.sh` does this; with Compose or `docker run`, drop the `:ro` from its mount). It is off by default because anyone who can reach the server could then store files on it: turn it on only behind a login (for example a reverse proxy with sign-in) or on a network you trust. **Open ROM** and drag and drop always work and store nothing on the server.
 - Works with Docker or Podman, including rootless Podman and SELinux hosts.
 - Default ports are **35080** (http) and **35443** (https), away from the usual container ports (2375–2377, 5000, 8000, 8080, 8443, 9000, 9090, 9443). If one is busy, the next free port is used. You can also set your own with `HTTP_PORT=... HTTPS_PORT=... ./serve.sh`.
 - On other devices, open **https://<your LAN IP>:35443** and accept the self-signed certificate once. HTTPS is required: browsers only allow **gamepads and audio** on secure origins, so plain http from another device redirects to https.

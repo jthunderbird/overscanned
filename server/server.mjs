@@ -5,6 +5,9 @@
 //         audio on secure origins, so other devices on the LAN should use the https:// address.
 //   ROM_DIR  (default ./roms)  : your own game files, listed in the in-app library
 //   SAVE_DIR (default ./saves) : battery saves and save states, shared by every device
+//   ROM_UPLOAD=1               : allow adding ROM files to ROM_DIR from the app ("Add to library").
+//                                Off by default: anyone who can reach the server could then write
+//                                files, so turn it on only behind a login or on a trusted network.
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
 import { readFile, writeFile, stat, readdir, mkdir, rename } from 'node:fs/promises';
@@ -33,12 +36,14 @@ const TLS = env.TLS !== '0';
 const REDIRECT_LAN_HTTP = env.REDIRECT_LAN_HTTP !== '0';
 const MAX_SAVE = 16 * 1024 * 1024;
 const HOST_PADS = env.HOST_PADS !== '0';
+const ROM_UPLOAD = env.ROM_UPLOAD === '1';
+const MAX_ROM = 16 * 1024 * 1024;  // the largest SNES games are 6 MB; leaves room for zips
 const ROM_EXT = new Set(['.sfc', '.smc', '.swc', '.fig', '.zip']);
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
 };
 
 function inside(root, path) {
@@ -93,7 +98,7 @@ async function handle(req, res, secure) {
   }
 
   if (url.pathname === '/api/info') {
-    return send(res, 200, JSON.stringify({ library: true, saves: true, hostPads: !!hostPads, httpsPort: httpsServer ? PUBLIC_HTTPS_PORT : null }), TYPES['.json']);
+    return send(res, 200, JSON.stringify({ library: true, saves: true, upload: ROM_UPLOAD, hostPads: !!hostPads, httpsPort: httpsServer ? PUBLIC_HTTPS_PORT : null }), TYPES['.json']);
   }
   if (url.pathname === '/api/pads') {
     if (!hostPads) return send(res, 404, 'host controllers disabled');
@@ -101,6 +106,33 @@ async function handle(req, res, secure) {
   }
   if (url.pathname === '/api/roms') {
     return send(res, 200, JSON.stringify(await listRoms(ROM_DIR)), TYPES['.json']);
+  }
+  if (url.pathname === '/api/rom' && (req.method === 'PUT' || req.method === 'POST')) {
+    if (!ROM_UPLOAD) return send(res, 403, 'Adding games is turned off on this server (ROM_UPLOAD=1 turns it on).');
+    // a plain file name: no folders, no hidden files, only ROM extensions
+    const name = (url.searchParams.get('name') || '').split(/[\\/]/).pop().replace(/[\x00-\x1f<>:"|?*]/g, '').trim();
+    if (!name || name.startsWith('.') || name.length > 200 || !ROM_EXT.has(extname(name).toLowerCase())) {
+      return send(res, 400, `Not a ROM file name (${[...ROM_EXT].join(', ')})`);
+    }
+    const target = join(ROM_DIR, name);
+    if (!inside(ROM_DIR, target)) return send(res, 400, 'bad name');
+    if (existsSync(target)) return send(res, 409, 'A game with this file name is already in the library.');
+    if (Number(req.headers['content-length'] || 0) > MAX_ROM) return send(res, 413, 'File too large (16 MB at most).', undefined, { Connection: 'close' });
+    try {
+      const body = await readBody(req, MAX_ROM);
+      if (!body.length) return send(res, 400, 'empty file');
+      await mkdir(ROM_DIR, { recursive: true });
+      const tmp = join(ROM_DIR, `.${name}.${process.pid}.upload`);
+      await writeFile(tmp, body, { flag: 'wx' });
+      await rename(tmp, target);
+      console.log(`added to the library: ${name} (${body.length} bytes)`);
+      return send(res, 201, 'added');
+    } catch (e) {
+      if (e.code === 413) return send(res, 413, 'File too large (16 MB at most).');
+      if (e.code === 'EROFS' || e.code === 'EACCES' || e.code === 'EPERM') return send(res, 500, "The server's roms folder is read-only.");
+      console.error('upload failed', e);
+      return send(res, 500, 'upload failed');
+    }
   }
   if (url.pathname === '/api/rom') {
     const p = resolve(ROM_DIR, url.searchParams.get('path') || '');
@@ -232,6 +264,7 @@ createHttp(wrap(false)).listen(PORT, '0.0.0.0', () => {
   console.log(`Overscanned serving ${WEB_ROOT}`);
   console.log(`  ROMs:  ${ROM_DIR}`);
   console.log(`  Saves: ${SAVE_DIR}`);
+  console.log(`  Adding games from the app: ${ROM_UPLOAD ? 'on (ROM_UPLOAD=1)' : 'off'}`);
   console.log(`  http://localhost:${PORT}/`);
   if (httpsServer) console.log(`  https on port ${HTTPS_PORT} (container addresses: ${ips.join(', ') || 'none'})`);
   else console.log('  no TLS certificate found: LAN devices will not get controller/audio access (browser rule)');

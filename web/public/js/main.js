@@ -493,27 +493,33 @@ async function loadServerRom(rom) {
     toast(e.message, 4000);
   }
 }
-for (const b of document.querySelectorAll('[data-demo]')) b.addEventListener('click', () => loadDemo(b.dataset.demo));
-// TEMPORARY test buttons: a game from the server's ROM folder
-for (const b of document.querySelectorAll('[data-test-rom]')) b.addEventListener('click', async () => {
-  const want = b.dataset.testRom;
-  toast(`Test: loading ${b.textContent.replace(/^Load /, '')} from the server…`, 3000);
-  try {
-    // straight from the server, without the library check (works through any proxy that passes /api/)
-    const res = await fetch('api/roms', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`api/roms answered ${res.status}`);
-    const roms = await res.json();
-    const hit = roms.find((r) => (r.name || r.path).toLowerCase().includes(want));
-    if (!hit) throw new Error(`"${want}" is not in the server's ROM folder (${roms.length} games there)`);
-    const rom = await fetch(`api/rom?path=${encodeURIComponent(hit.path)}`);
-    if (!rom.ok) throw new Error(`api/rom answered ${rom.status}`);
-    await loadRom(hit.path.split('/').pop(), new Uint8Array(await rom.arrayBuffer()), { kind: 'server', id: hit.path });
-  } catch (e) {
-    console.error(e);
-    toast(`Test button failed: ${e.message}`, 10000);
-  }
-});
 
+// Add to library: upload ROM files into the server's roms folder (only when the server allows it,
+// ROM_UPLOAD=1). Open ROM plays a file without storing it anywhere.
+async function uploadRoms(files) {
+  let added = 0;
+  for (const f of files) {
+    toast(`Adding ${f.name}…`, 3000);
+    try {
+      await storage.uploadRom(f);
+      added++;
+    } catch (e) {
+      toast(`${f.name}: ${e.message}`, 6000);
+    }
+  }
+  if (added) toast(`Added ${added} game${added > 1 ? 's' : ''} to the library`, 3000);
+  if (!emu?.loaded || !$('#drop').hidden) showLibrary();
+}
+$('#upload').addEventListener('change', async (e) => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (files.length) await uploadRoms(files);
+});
+storage.server().then((info) => {
+  if (!info?.upload) return;
+  $('#upload-btn').hidden = false;
+  for (const el of document.querySelectorAll('.upload-note')) el.hidden = false;
+});
 const drop = $('#drop');
 stage.addEventListener('dragover', (e) => { e.preventDefault(); drop.hidden = false; drop.classList.add('dragging'); });
 stage.addEventListener('dragleave', (e) => {
@@ -717,16 +723,13 @@ async function showLibrary() {
   if (emu?.loaded) items.push({ label: `▶ Back to ${state.title}`, activate: () => { $('#drop').hidden = true; input.uiPrev = ~0; last = performance.now(); } });
   if (lastGame && !emu?.loaded) {
     const rom = lastGame.kind === 'server' ? roms.find((r) => r.path === lastGame.id) : null;
-    if (lastGame.kind === 'demo' || rom) {
-      items.push({ label: `▶ Continue: ${lastGame.title}`, activate: () => (rom ? loadServerRom(rom) : loadDemo(lastGame.id)) });
-    }
+    if (rom) items.push({ label: `▶ Continue: ${lastGame.title}`, activate: () => loadServerRom(rom) });
   }
   for (const rom of roms) items.push({ label: rom.name, value: () => formatSize(rom.size), activate: () => loadServerRom(rom) });
-  items.push({ label: 'Side demo (homebrew)', activate: () => loadDemo('side-demo') });
-  items.push({ label: 'Village demo (homebrew)', activate: () => loadDemo('village-demo') });
+  const info = await storage.server();
+  if (info?.upload) items.push({ label: 'Add games to the library…', activate: () => $('#upload').click() });
   items.push({ label: 'Open a file from this device…', activate: () => $('#file').click() });
   items.push({ label: '🎮 Controllers & pairing…', activate: openControllers });
-  const info = await storage.server();
   library.show(items, {
     title: roms.length ? `Games (${roms.length})` : 'Games',
     hint: info ? 'D-pad / arrows to choose, A or Enter to play' : 'Tip: run the Docker server to get a shared game library and saves',

@@ -16,6 +16,9 @@ services:
       HOST_NAME: ${HOST_NAME:-}
       # must equal the host-side https port above, used for the http -> https redirect
       PUBLIC_HTTPS_PORT: ${HTTPS_PORT:-35443}
+      # 1 = "Add to library" in the app uploads ROMs into ./roms (then remove :ro below).
+      # Anyone who can reach the server could store files: only behind a login or on a trusted LAN.
+      ROM_UPLOAD: ${ROM_UPLOAD:-0}
     volumes:
       - ./roms:/roms:ro       # your own game files (.sfc/.smc/.zip), shown in the in-app library
       - overscanned-data:/data       # certificate + battery saves + save states
