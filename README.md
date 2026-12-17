@@ -1,5 +1,7 @@
 # Overscanned
 
+<p align="center"><img src="docs/img/logo.jpg" alt="Overscanned" width="420"></p>
+
 [![Release](https://img.shields.io/github/v/release/jthunderbird/overscanned?include_prereleases&sort=semver)](https://github.com/jthunderbird/overscanned/releases)
 [![Build](https://github.com/jthunderbird/overscanned/actions/workflows/ci.yml/badge.svg)](https://github.com/jthunderbird/overscanned/actions/workflows/ci.yml)
 [![License: MIT (own code)](https://img.shields.io/badge/license-MIT%20%2B%20snes9x%20non--commercial-blue)](THIRD_PARTY.md)
