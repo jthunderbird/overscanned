@@ -221,10 +221,13 @@ export function findGround(g, planes, slices, visible, maxDrop = 64) {
 }
 
 // Full-screen menus (status, shops, name entry) must stay whole and readable, while the field is what
-// the 3D view is for. The field is the screen the game scrolls: a BG mode counts as field once BG1 or
-// BG2 moves like a camera in it (most lines by the same small step). A mode the game has never
-// scrolled in (Chrono Trigger's menus and shops use mode 2, its field mode 1) is drawn flat and whole.
-// Menus in the field's own mode aren't caught by this.
+// the 3D view is for. The field is the screen the game scrolls: a setup counts as field once BG1 or
+// BG2 moves like a camera in it (most lines by the same small step). The setup is the BG mode plus
+// where BG1 and BG2 keep their tilemaps in VRAM (line word 11): a game keeps its field maps at one
+// place and draws its menus elsewhere, even in the same mode (Chrono Trigger's equipment screens are
+// mode 1 like its field, with tilemaps at 5800/6000 instead of 6000/6800). Tile graphics bases are
+// left out: they change between areas of one field (Chrono Trigger's outdoor tiles). A setup the game
+// has never scrolled in is drawn flat and whole. On a core without word 11 the setup is the mode alone.
 // state: { prev: Uint32Array(240 * 2) } kept by the caller. Returns { sig, moved, blank }.
 export function screenSetup(lines, visible, uiLines, state) {
   const count = new Map();
@@ -236,7 +239,8 @@ export function screenSetup(lines, visible, uiLines, state) {
     if ((l2 >>> 16) & 1) continue;  // forced blank
     if ((l0 >>> 16) & 15) lit++;
     n++;
-    const sig = (l0 >>> 24) & 7;  // BG mode: layer enables and colour math change room to room
+    // BG mode and the BG1/BG2 tilemap bases (layer enables and colour math change room to room)
+    const sig = ((l0 >>> 24) & 7) | (lines[y * 16 + 11] & 0x1f1f) << 3;
     count.set(sig, (count.get(sig) || 0) + 1);
     for (let l = 0; l < 2; l++) {
       if (!((l2 >>> l) & 1)) continue;

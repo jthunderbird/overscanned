@@ -7,6 +7,10 @@ import { Particles, PARTICLE_STRIDE } from './particles.js';
 import { buildGroups, placeGroups, findGround, detectUiLines, buildShadowMask, bg3IsScene, screenSetup } from './scene.js';
 import { CAPTURE_W, CAPTURE_H, CAPTURE_PLANES, LINE_WORDS, EXT } from '../emulator.js';
 
+// field setups learned per game (see isMenuScreen); v2 keys them by BG mode and VRAM layout
+const FIELD_KEY = 'hd2d-field2:';
+const FIELD_MOVED_FRAMES = 30;
+
 const BLOOM_LEVELS = 5;
 
 // For each UI row, the field row mirrored across the nearest edge of its run of UI rows.
@@ -715,8 +719,9 @@ export class DioramaRenderer {
   setGame(key) {
     this.gameKey = key;
     let list = [];
-    try { list = JSON.parse(localStorage.getItem('hd2d-field:' + key) || '[]'); } catch { /* none yet */ }
+    try { list = JSON.parse(localStorage.getItem(FIELD_KEY + key) || '[]'); } catch { /* none yet */ }
     this.fieldSigs = new Set(list);
+    this.movedFrames = new Map();
     this.setupState = { prev: new Uint32Array(240 * 2) };
     this.menuScreen = false;
   }
@@ -731,9 +736,16 @@ export class DioramaRenderer {
     this.setupFrame = f;
     const { sig, moved, blank } = screenSetup(this.lines, this.visible, this.uiLines, this.setupState);
     if (blank || sig < 0) return this.menuScreen;  // fades and blank frames keep the last decision
+    // a setup is field after it has moved like a camera for half a second, so a menu list or a window
+    // sliding in never teaches the game's menu setup as field
+    this.movedFrames ||= new Map();
     if (moved && !this.fieldSigs.has(sig)) {
-      this.fieldSigs.add(sig);
-      if (this.gameKey) try { localStorage.setItem('hd2d-field:' + this.gameKey, JSON.stringify([...this.fieldSigs])); } catch { /* storage full */ }
+      const n = (this.movedFrames.get(sig) || 0) + 1;
+      this.movedFrames.set(sig, n);
+      if (n >= FIELD_MOVED_FRAMES) {
+        this.fieldSigs.add(sig);
+        if (this.gameKey) try { localStorage.setItem(FIELD_KEY + this.gameKey, JSON.stringify([...this.fieldSigs])); } catch { /* storage full */ }
+      }
     }
     // nothing learned yet (a state loaded in a room that hasn't scrolled): assume field
     this.menuScreen = this.fieldSigs.size > 0 && !this.fieldSigs.has(sig);

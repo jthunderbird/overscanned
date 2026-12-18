@@ -59,6 +59,7 @@ enum : unsigned { Void = 4 };  // composite flag: no layer reaches this extensio
 enum : int {
   LineBackdrop = 0, LineColor = 1, LineEnable = 2, LineScroll = 3,
   LineMode7A = 7, LineMode7C = 8, LineMode7XY = 9, LineMode7Ofs = 10,
+  LineLayout = 11,  // per BG (8 bits each, BG1 lowest): tilemap base >> 10 (bits 0-4), tile base >> 12 (bits 5-7)
 };
 
 struct Sprite {
@@ -875,6 +876,8 @@ struct LineRenderer {
     line[LineMode7C] = pair(io.m7.c, io.m7.d);
     line[LineMode7XY] = pair(io.m7.cx, io.m7.cy);
     line[LineMode7Ofs] = pair(io.m7.sx, io.m7.sy);
+    for(unsigned n = 0; n < 4; n++)
+      line[LineLayout] |= ((io.bg[n].mapBase >> 10 & 31) | (io.bg[n].charBase >> 12 & 7) << 5) << (8 * n);
   }
 
   // the backgrounds in columns [a, b); late = BG2 when EXTBG puts it after the sprites

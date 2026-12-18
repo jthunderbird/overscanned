@@ -61,5 +61,6 @@ auto scene mood (sunny / indoors / night / cave grade), embers from flames and d
 
 ## Also open
 
-- Full-screen menus (name entry, item menus) should go flat instead of tilting into the scene.
+- Full-screen menus: done generically (field setup = BG mode + BG1/BG2 tilemap bases). Open: a
+  game's first menu tilts until it has scrolled its field once (nothing learned yet means field).
 - Pick the default pixel filter and drop the losers (Scale2x leads so far).
