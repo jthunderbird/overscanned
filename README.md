@@ -8,8 +8,8 @@
 
 **Overscanned** is a Super Nintendo emulator for the browser that plays your games past the edges of the old 4:3 screen. It rebuilds every game as a **2.5D diorama** while you play: layers pulled apart in 3D, a tilted camera, standing sprites, depth of field, bloom and light shafts. It also fills widescreen displays by reading more of each level's map than the console ever showed. Load any game and it is rendered this way from the first frame to the last.
 
-![Side-scroller: original vs Overscanned](docs/img/side-compare.png)
-![Top-down: original vs Overscanned](docs/img/village-compare.png)
+![origingal](docs/img/snes-orig.png)
+![overscanned](docs/img/snes-after.png)
 
 *Screens from the two original homebrew demos included in this repo. Left: original output. Right: Overscanned's HD view.*
 
