@@ -391,24 +391,30 @@ inline Source findNear(const uint8_t* ram, long size, const Visible& v, const So
   return best;
 }
 
-// Block definitions: tables with each block's tile words in a row (block v at T + v * B*B*2), or one
-// array per word of the block (word k of block v at T + k * P + v * 2, "planar"). A game
-// may build its block set from several parts, so several tables may each hold a range of block values.
-// Tables are found from the blocks seen on screen; a block not seen uses the table its nearest seen
-// neighbours (by value) agree on, or stays unknown if they disagree.
+// Block definitions: a table with each block's tile words in a row (block v at T + v * B*B*2), or one
+// array per word of the block (word k of block v at T + k * P + v * 2, "planar").
+//
+// The table is solved from the cells seen on screen (their address in the map and the block drawn
+// there): it must explain essentially every one of them, and only then are blocks never seen on screen
+// taken from it (the whole room shows at once). Otherwise only blocks seen on screen are drawn (the
+// room fills in as it is explored): a block is never guessed.
+//
+// Byte cells name up to 256 blocks; games with more keep a ninth bit apart (a byte of flags per cell at
+// a fixed distance, see Source::hiOff). The table shows which cells need it (their block is at v + 256),
+// and the flag bit is the one that is set on exactly those cells.
 struct Table { long T, P; };   // P = 0: words in a row
+struct Obs { long addr; Block b; };   // a cell seen on screen: where it is in the map, the block drawn there
 struct Defs {
-  std::vector<Table> tables;
-  std::vector<std::pair<unsigned, int>> owner;   // seen value -> table index (-1: none), sorted
+  std::vector<Table> tables;   // one, or two splitting the block values at `split`
+  unsigned split = 0;
+  bool complete = false;       // the tables explain the screen: blocks not seen come from them
+  bool solved = false;         // hiOff / hiMask below come from the table (else keep the placement's)
+  long hiOff = 0;
+  unsigned hiMask = 0;
   int agree = 0, total = 0;
   int tableFor(unsigned v) const {
-    if(owner.empty()) return -1;
-    auto it = std::lower_bound(owner.begin(), owner.end(), std::make_pair(v, -2));
-    if(it != owner.end() && it->first == v) return it->second;
-    int below = it == owner.begin() ? -3 : (it - 1)->second, above = it == owner.end() ? -3 : it->second;
-    if(below == -3) return above;
-    if(above == -3) return below;
-    return below == above ? below : -1;
+    if(!complete || tables.empty()) return -1;
+    return tables.size() > 1 && v >= split ? 1 : 0;
   }
 };
 
@@ -421,69 +427,190 @@ inline bool defAt(const uint8_t* ram, long size, Table tb, unsigned v, int words
   }
   return true;
 }
+inline bool defIs(const uint8_t* ram, long size, Table tb, unsigned v, int words, const Block& want) {
+  Block b;
+  return defAt(ram, size, tb, v, words, b) && b == want;
+}
 
-inline Defs findTables(const uint8_t* ram, long size, int B, const std::unordered_map<unsigned, Block>& seen) {
-  Defs d;
-  int words = B * B;
-  std::vector<std::pair<unsigned, Block>> list(seen.begin(), seen.end());
-  std::sort(list.begin(), list.end(), [](auto& a, auto& b) { return a.first < b.first; });
-  d.total = (int)list.size();
-  std::vector<int> owner(list.size(), -1);
-  long minP = list.empty() ? 2 : 2L * (list.back().first + 1);
-  for(int round = 0; round < 4; round++) {
-    Table best{-1, 0}; int bestN = 0;
-    int tries = 0;
-    for(size_t r = 0; r < list.size() && tries < 10; r++) {
-      if(owner[r] >= 0) continue;
-      const Block& ref = list[r].second;
-      bool plain = true;
-      for(int k = 1; k < words; k++) plain &= ref.t[k] == ref.t[0];
-      if(plain) continue;   // too plain to place a table
-      tries++;
-      auto word = [&](long q) { return (unsigned)(ram[q] | ram[q + 1] << 8); };
-      auto tryTable = [&](Table tb) {
-        int n = 0;
-        Block b;
-        for(size_t k = 0; k < list.size(); k++) if(owner[k] < 0 && defAt(ram, size, tb, list[k].first, words, b) && b == list[k].second) n++;
-        if(n > bestN) { bestN = n; best = tb; }
-      };
-      // where the block's second word is (the gap to it is a planar table's array size)
-      std::vector<long> second;
-      if(words > 1) for(long q = 0; q + 2 <= size; q++) if(word(q) == ref.t[1]) second.push_back(q);
-      if(second.size() > 1500) second.clear();   // too common a word to place a planar table by
-      long firstHits = 0;
-      for(long q = 0; q + 2 <= size; q++) firstHits += word(q) == ref.t[0];
-      if(firstHits > 1500) { tries--; continue; }
-      for(long p = 0; p + 2 <= size; p++) {
-        if(word(p) != ref.t[0]) continue;
-        // words in a row
-        bool m = p + words * 2 <= size;
-        for(int k = 1; k < words && m; k++) m = word(p + k * 2) == ref.t[k];
-        if(m) tryTable({p - (long)list[r].first * words * 2, 0});
-        // one array per word
-        // one array per word: arrays don't overlap, so each holds every block value seen
-        auto from = std::lower_bound(second.begin(), second.end(), p + minP);
-        for(auto it = from; it != second.end() && *it - p <= 0x2000; ++it) {
-          long P = *it - p;
-          if(P & 1 || p + (words - 1) * P + 2 > size) continue;
-          bool pm = true;
-          for(int k = 1; k < words && pm; k++) pm = word(p + k * P) == ref.t[k];
-          if(pm) tryTable({p - (long)list[r].first * 2, P});
-        }
+// Tables that hold block `ref` as value v (or v + hiStep): words in a row, or planar
+inline void tableCandidates(const uint8_t* ram, long size, int words, const Block& ref, unsigned v, unsigned hiStep,
+                            unsigned maxValue, std::vector<Table>& out) {
+  auto word = [&](long q) { return (unsigned)(ram[q] | ram[q + 1] << 8); };
+  long firstHits = 0;
+  for(long q = 0; q + 2 <= size; q++) firstHits += word(q) == ref.t[0];
+  if(firstHits > 1500) return;   // too common a word to place a table by
+  std::vector<long> second;
+  if(words > 1) {
+    for(long q = 0; q + 2 <= size; q++) if(word(q) == ref.t[1]) second.push_back(q);
+    if(second.size() > 1500) second.clear();
+  }
+  long minP = 2L * (maxValue + 1);
+  for(long p = 0; p + 2 <= size; p++) {
+    if(word(p) != ref.t[0]) continue;
+    bool m = p + words * 2 <= size;
+    for(int k = 1; k < words && m; k++) m = word(p + k * 2) == ref.t[k];
+    if(m) {
+      out.push_back({p - (long)v * words * 2, 0});
+      if(hiStep) out.push_back({p - (long)(v + hiStep) * words * 2, 0});
+    }
+    // one array per word: arrays don't overlap, so each holds every block value
+    auto from = std::lower_bound(second.begin(), second.end(), p + minP);
+    for(auto it = from; it != second.end() && *it - p <= 0x2000; ++it) {
+      long P = *it - p;
+      if(P & 1 || p + (words - 1) * P + 2 > size) continue;
+      bool pm = true;
+      for(int k = 1; k < words && pm; k++) pm = word(p + k * P) == ref.t[k];
+      if(pm) {
+        out.push_back({p - (long)v * 2, P});
+        if(hiStep && P >= 2L * (maxValue + hiStep + 1)) out.push_back({p - (long)(v + hiStep) * 2, P});
       }
     }
-    if(bestN < 3) break;
-    int ti = (int)d.tables.size();
-    d.tables.push_back(best);
-    Block b;
-    for(size_t k = 0; k < list.size(); k++) if(owner[k] < 0 && defAt(ram, size, best, list[k].first, words, b) && b == list[k].second) { owner[k] = ti; d.agree++; }
   }
-  for(size_t k = 0; k < list.size(); k++) d.owner.push_back({list[k].first, owner[k]});
-  // blocks no table explains (animated, edited in video memory): known only as seen
+}
+
+// Solve the block table (and the ninth bit of byte cells) from the cells seen on screen.
+inline Defs solveDefs(const uint8_t* ram, long size, int B, int cell, const std::vector<Obs>& obs, long curHiOff, unsigned curHiMask) {
+  Defs d;
+  int words = B * B;
+  unsigned hiStep = cell == 1 ? 256 : 0;
+  d.total = (int)obs.size();
+  if(obs.empty()) return d;
+  std::vector<unsigned> raw(obs.size());
+  unsigned maxValue = 0;
+  for(size_t i = 0; i < obs.size(); i++) { raw[i] = readCell(ram, size, obs[i].addr, cell); if(raw[i] != ~0u) maxValue = std::max(maxValue, raw[i]); }
+  // reference blocks: varied ones (a plain block can't place a table), distinct values
+  std::vector<size_t> refs;
+  {
+    std::unordered_set<unsigned> used;
+    for(size_t i = 0; i < obs.size() && refs.size() < 24; i++) {
+      if(raw[i] == ~0u || used.count(raw[i])) continue;
+      bool plain = true;
+      for(int k = 1; k < words; k++) plain &= obs[i].b.t[k] == obs[i].b.t[0];
+      if(plain && words > 1) continue;
+      used.insert(raw[i]);
+      refs.push_back(i);
+    }
+  }
+  // candidates are scored on a sample of the cells (the best is then checked on all)
+  std::vector<size_t> sample;
+  for(size_t i = 0, step = std::max<size_t>(1, obs.size() / 384); i < obs.size(); i += step) sample.push_back(i);
+  // score a table: cells it explains at v (lo) or v + hiStep (hi), times 2, plus 1 for each at v (of
+  // two tables explaining the same cells, the one needing no ninth bit wins)
+  auto score = [&](Table tb, std::vector<uint8_t>* how) {
+    int n = 0;
+    for(size_t j = 0, end = how ? obs.size() : sample.size(); j < end; j++) {
+      size_t i = how ? j : sample[j];
+      uint8_t h = 0;
+      if(raw[i] != ~0u) {
+        if(defIs(ram, size, tb, raw[i], words, obs[i].b)) h |= 1;
+        if(hiStep && defIs(ram, size, tb, raw[i] + hiStep, words, obs[i].b)) h |= 2;
+      }
+      n += (h != 0) * 2 + (h & 1);
+      if(how) (*how)[i] = h;
+    }
+    return n;
+  };
+  Table best{-1, 0};
+  int bestN = 0, tried = 0;
+  std::vector<Table> cands;
+  for(size_t r : refs) {
+    if(tried >= 8 || bestN * 100 >= (int)sample.size() * 3 * 99) break;
+    cands.clear();
+    tableCandidates(ram, size, words, obs[r].b, raw[r], hiStep, maxValue, cands);
+    if(cands.empty()) continue;
+    tried++;
+    std::sort(cands.begin(), cands.end(), [](const Table& a, const Table& b) { return a.T != b.T ? a.T < b.T : a.P < b.P; });
+    cands.erase(std::unique(cands.begin(), cands.end(), [](const Table& a, const Table& b) { return a.T == b.T && a.P == b.P; }), cands.end());
+    if(cands.size() > 400) continue;
+    for(auto& tb : cands) { int n = score(tb, nullptr); if(n > bestN) { bestN = n; best = tb; } }
+  }
+  if(bestN < (int)sample.size() || bestN < 16) return d;   // explains under half the cells
+  std::vector<uint8_t> how(obs.size());
+  score(best, &how);
+  // the ninth bit: cells explained only at v + hiStep need it, those only at v must not have it
+  int needHi = 0, needLo = 0;
+  for(auto h : how) { needHi += h == 2; needLo += h == 1; }
+  std::vector<unsigned> value(raw);   // the cells' block values
+  if(needHi) {
+    int bestAgree = -1;
+    long span = 512;
+    for(long o = -span; o <= span; o++) {
+      if(o == 0) continue;
+      for(int bit = 0; bit < 8; bit++) {
+        int agree = 0, n = 0;
+        for(size_t i : sample) {
+          if(how[i] != 1 && how[i] != 2) continue;
+          long q = obs[i].addr + o;
+          if(q < 0 || q >= size) { agree = -1; break; }
+          bool set = ram[q] >> bit & 1;
+          n++;
+          agree += set == (how[i] == 2);
+        }
+        if(agree > bestAgree) { bestAgree = agree; d.hiOff = o; d.hiMask = 1u << bit; }
+      }
+    }
+    int sampled = 0;
+    for(size_t i : sample) sampled += how[i] == 1 || how[i] == 2;
+    // the bit must split the cells exactly (an animated cell or two aside); else there is no ninth
+    // bit, and the cells only at v + 256 may belong to a second table (below)
+    if(bestAgree < 0 || (sampled - bestAgree) * 50 > sampled) { d.hiOff = curHiOff; d.hiMask = curHiMask; }
+    else d.solved = true;
+  } else d.solved = true;   // no cell needs a ninth bit
+  if(d.hiMask) for(size_t i = 0; i < obs.size(); i++) {
+    if(raw[i] == ~0u) continue;
+    long q = obs[i].addr + d.hiOff;
+    if(q >= 0 && q < size && ram[q] & d.hiMask) value[i] = raw[i] + hiStep;
+  }
+  d.tables.push_back(best);
+  std::vector<uint8_t> ok(obs.size());
+  for(size_t i = 0; i < obs.size(); i++) ok[i] = value[i] != ~0u && defIs(ram, size, best, value[i], words, obs[i].b);
+  d.agree = 0;
+  for(auto o : ok) d.agree += o;
+  // a second table for the rest, when the two split the block values at one point
+  if(d.agree * 100 < d.total * 97) {
+    size_t rest = 0;
+    for(; rest < obs.size() && (ok[rest] || value[rest] == ~0u); rest++) {}
+    Table second{-1, 0};
+    int secondN = 0;
+    for(size_t r = rest, tries = 0; r < obs.size() && tries < 6; r++) {
+      if(ok[r] || value[r] == ~0u) continue;
+      tries++;
+      cands.clear();
+      tableCandidates(ram, size, words, obs[r].b, value[r], 0, maxValue + hiStep, cands);
+      if(cands.size() > 400) continue;
+      for(auto& tb : cands) {
+        int n = 0;
+        for(size_t i = 0; i < obs.size(); i++) if(!ok[i] && value[i] != ~0u && defIs(ram, size, tb, value[i], words, obs[i].b)) n++;
+        if(n > secondN) { secondN = n; second = tb; }
+      }
+    }
+    if(secondN >= 4) {
+      // values only the first table explains, and only the second: one must lie wholly below the other
+      unsigned maxA = 0, minA = ~0u, maxB = 0, minB = ~0u;
+      int both = 0;
+      for(size_t i = 0; i < obs.size(); i++) {
+        if(value[i] == ~0u) continue;
+        bool a = ok[i], b = defIs(ram, size, second, value[i], words, obs[i].b);
+        if(a && b) { both++; continue; }
+        if(a) { maxA = std::max(maxA, value[i]); minA = std::min(minA, value[i]); }
+        else if(b) { maxB = std::max(maxB, value[i]); minB = std::min(minB, value[i]); }
+      }
+      bool below = maxA < minB, above = maxB < minA;
+      if(below || above) {
+        if(above) { d.tables.insert(d.tables.begin(), second); d.split = maxB + 1; }
+        else { d.tables.push_back(second); d.split = maxA + 1; }
+        for(size_t i = 0; i < obs.size(); i++)
+          if(!ok[i] && value[i] != ~0u && defIs(ram, size, second, value[i], words, obs[i].b)) { ok[i] = 1; d.agree++; }
+      }
+    }
+  }
+  std::unordered_set<unsigned> distinct;
+  for(size_t i = 0; i < obs.size(); i++) if(ok[i]) distinct.insert(value[i]);
+  d.complete = d.total >= 24 && distinct.size() >= 10 && d.agree * 100 >= d.total * 97;
   return d;
 }
 
-// the tile words of block v: as seen on screen, else from its table
+// the tile words of block v: as seen on screen, else from its table (only when the table is complete)
 inline bool blockOf(const uint8_t* ram, long size, const Source& s, const Defs& d, unsigned v, Block& out) {
   auto it = s.learned.find(v);
   if(it != s.learned.end()) { out = it->second; return true; }
@@ -491,6 +618,10 @@ inline bool blockOf(const uint8_t* ram, long size, const Source& s, const Defs& 
   if(t < 0) return false;
   return defAt(ram, size, d.tables[t], v, s.B * s.B, out);
 }
+
+// Whether a tile word is featureless (every pixel one colour, or none): supplied by the renderer, which
+// knows the layer's characters. Rooms are kept apart by featureless space.
+struct BlankTest { virtual bool blank(uint16_t word) const = 0; };
 
 // Following one background from frame to frame: search (a step per frame) until its map is found,
 // check it against the screen every frame, refresh the blocks seen and the tables, and drop it when the
@@ -500,6 +631,9 @@ inline bool blockOf(const uint8_t* ram, long size, const Source& s, const Defs& 
 struct Track {
   Source src;
   Defs defs;
+  std::unordered_map<long, Block> obs;   // cells seen on screen: map address -> block drawn there
+  std::unordered_set<unsigned> mixed;    // values seen showing different blocks: never drawn by value
+  size_t obsSolved = 0;                  // obs.size() at the last solve
   bool trusted = false;
   long findX = 0, findY = 0;   // scroll (pixels) when found
   int fails = 0, cooldown = 0, sinceDefs = 0;
@@ -511,9 +645,10 @@ struct Track {
   // proof the map is bigger than the screen (set by the caller: the layer scrolled, or video memory
   // holds the map past the screen's edges). A still picture's map holds only what's on screen.
   bool extends = false;
+  const BlankTest* blankTest = nullptr;   // set by the caller each frame
   // maps given up recently (a battle or a menu took the screen): when the screen matches one of them
   // again, it is taken back at once, with its proof
-  struct Kept { Source src; Defs defs; std::unordered_set<uint64_t> pairs; };
+  struct Kept { Source src; Defs defs; std::unordered_set<uint64_t> pairs; std::unordered_map<long, Block> obs; };
   std::vector<Kept> kept;
 
   // Room bounds. The map in memory often goes on past the room: other rooms of the same map, or what
@@ -527,6 +662,7 @@ struct Track {
   long bx0 = LONG_MIN, bx1 = LONG_MAX, by0 = LONG_MIN, by1 = LONG_MAX;   // this layer's finding, in blocks
   long rx0 = LONG_MIN, rx1 = LONG_MAX, ry0 = LONG_MIN, ry1 = LONG_MAX;   // the room's (see shareBounds)
   int boundsAge = 0;
+  bool bounded = false;                 // bounds found (nothing is drawn before)
   static uint64_t pairKey(unsigned a, unsigned b, bool across) { return (uint64_t)a << 32 | (uint64_t)b << 1 | across; }
   // a cell's value, ~0u outside the map's row (see tile)
   unsigned cellAt(const uint8_t* ram, long size, long bx, long by) const {
@@ -536,6 +672,16 @@ struct Track {
       if(addr / slot != a0 / slot) return ~0u;
     }
     return cellValue(ram, size, src, addr);
+  }
+  // a cell whose block is featureless on this layer (false when its block isn't known)
+  bool blankCell(const uint8_t* ram, long size, long bx, long by) const {
+    if(!blankTest) return false;
+    unsigned v = cellAt(ram, size, bx, by);
+    if(v == ~0u) return true;   // past the map's row: nothing there
+    Block b;
+    if(!blockOf(ram, size, src, defs, v, b)) return false;
+    for(int k = 0; k < src.B * src.B; k++) if(!blankTest->blank(b.t[k])) return false;
+    return true;
   }
   void learnPairs(const uint8_t* ram, long size, const Grid& g) {
     if(pairs.size() > 50000) return;
@@ -596,6 +742,12 @@ struct Track {
       long k = start;
       int known, total;
       for(int n = 0; n < reach; n++, k += step) {
+        // a featureless line (void, or a flat colour) ends the room on this layer: what lies past such
+        // a gap is another room of the same map (the room's layers share their bounds, see shareBounds,
+        // so the room ends where every layer is featureless)
+        bool empty = blankTest != nullptr;
+        for(long j = from; j <= to && empty; j++) empty = across ? blankCell(ram, size, k, j) : blankCell(ram, size, j, k);
+        if(empty) { bound = k; return; }   // (the gap's first line still shows: the room's own edge)
         pairFraction(ram, size, across, k, step, from, to, known, total, &grown);
         bool fits = known * 8 >= total;   // a line of nothing but fill fits
         if(!fits) {
@@ -619,6 +771,31 @@ struct Track {
       scan(true, sx1 + 1, +1, ry0, ry1, right, LONG_MAX);
     }
     by0 = top; by1 = bottom; bx0 = left; bx1 = right;
+    bounded = true;
+  }
+
+  // Proof the map is bigger than the screen without waiting for a scroll: the tables explain the
+  // screen (so every block is known), and the room goes on past an edge, with blocks that show
+  // something (8 or more cells in the two lines past that edge, inside the room's bounds).
+  void roomProof(const uint8_t* ram, long size, const Grid& g) {
+    if(extends || !defs.complete || !blankTest || g.bw <= 0) return;
+    long sx0 = g.bx0, sx1 = g.bx0 + g.bw - 1, sy0 = g.by0, sy1 = g.by0 + g.bh - 1;
+    auto solid = [&](long bx, long by) {
+      unsigned v = cellAt(ram, size, bx, by);
+      Block b;
+      if(v == ~0u || !blockOf(ram, size, src, defs, v, b)) return false;
+      for(int k = 0; k < src.B * src.B; k++) if(!blankTest->blank(b.t[k])) return true;
+      return false;
+    };
+    auto side = [&](bool across, long k0, long step, long bound, long from, long to) {
+      if(step < 0 ? bound > k0 + step : bound < k0 + step) return false;   // the room stops within two lines
+      int n = 0;
+      for(long k = k0; k != k0 + 2 * step; k += step)
+        for(long j = from; j <= to; j++) n += across ? solid(k, j) : solid(j, k);
+      return n >= 8;
+    };
+    extends = side(false, sy0 - 1, -1, by0, sx0, sx1) || side(false, sy1 + 1, 1, by1, sx0, sx1) ||
+              side(true, sx0 - 1, -1, bx0, sy0, sy1) || side(true, sx1 + 1, 1, bx1, sy0, sy1);
   }
 
   void reset() {
@@ -627,11 +804,11 @@ struct Track {
         const Source& o = kept[k].src;
         if(o.base == src.base && o.stride == src.stride && o.cell == src.cell && o.B == src.B) { kept.erase(kept.begin() + k); break; }
       }
-      kept.insert(kept.begin(), {src, defs, pairs});
+      kept.insert(kept.begin(), {src, defs, pairs, obs});
       if(kept.size() > 6) kept.pop_back();
     }
-    src = Source(); defs = Defs(); trusted = false; extends = false; fails = 0; searching = false; nearTried = -1;
-    pairs.clear(); bx0 = by0 = rx0 = ry0 = LONG_MIN; bx1 = by1 = rx1 = ry1 = LONG_MAX; boundsAge = 0;
+    src = Source(); defs = Defs(); obs.clear(); mixed.clear(); obsSolved = 0; trusted = false; extends = false; fails = 0; searching = false; nearTried = -1;
+    pairs.clear(); bx0 = by0 = rx0 = ry0 = LONG_MIN; bx1 = by1 = rx1 = ry1 = LONG_MAX; boundsAge = 0; bounded = false;
   }
 
   // a kept map that matches the screen again
@@ -656,12 +833,13 @@ struct Track {
       Source back = c.src;
       Defs d = c.defs;
       std::unordered_set<uint64_t> keptPairs = c.pairs;
+      std::unordered_map<long, Block> keptObs = c.obs;
       bool sameRoom = same >= 8 && differ * 10 <= same;
       kept.erase(kept.begin() + k);
       searching = false;
       if(sameRoom) {
         src = back; defs = d; trusted = true; extends = true; fails = 0; searching = false;
-        pairs = std::move(keptPairs); boundsAge = 0;
+        pairs = std::move(keptPairs); obs = std::move(keptObs); obsSolved = obs.size(); boundsAge = 0;
         for(auto& kv : now) src.learned[kv.first] = kv.second;
       } else {
         // the same place in memory with another room in it: start over there
@@ -701,17 +879,22 @@ struct Track {
         return;
       }
       fails = 0;
-      bool fresh = false;
+      // a value showing another block than before names no one block (a ninth bit not found, a cell
+      // the game changed): it is not drawn by value
       for(auto& kv : now) {
+        if(mixed.count(kv.first)) continue;
         auto it = src.learned.find(kv.first);
-        if(it == src.learned.end() || !(it->second == kv.second)) { src.learned[kv.first] = kv.second; fresh = true; }
+        if(it == src.learned.end()) src.learned[kv.first] = kv.second;
+        else if(!(it->second == kv.second)) { src.learned.erase(it); mixed.insert(kv.first); }
       }
-      if((fresh && ++sinceDefs > 30) || sinceDefs > 120) { defs = findTables(ram, size, src.B, src.learned); sinceDefs = 0; }
-      else sinceDefs++;
+      observe(g);
+      // solve the tables again once the screen has shown more of the room (an eighth more cells), and
+      // now and then (blocks the game changes)
+      if(obs.size() >= obsSolved + std::max<size_t>(16, obsSolved / 8) || ++sinceDefs > 300) solve(ram, size);
       learnPairs(ram, size, g);
-      if(boundsAge-- <= 0) { findBounds(ram, size, g, 320 / (src.B * unit) + 2); boundsAge = 8; }
+      if(boundsAge-- <= 0) { findBounds(ram, size, g, 320 / (src.B * unit) + 2); boundsAge = 8; roomProof(ram, size, g); }
       if(!trusted) {
-        bool tables = !defs.tables.empty() && defs.total >= 8 && defs.agree * 100 >= defs.total * 85;
+        bool tables = defs.complete;
         long step = 2L * src.B * unit;
         bool moved = labs(scrollX - findX) >= step || labs(scrollY - findY) >= step;
         trusted = tables || moved;
@@ -752,15 +935,55 @@ struct Track {
     Grid g = makeGrid(v, src.B, src.px, src.py);
     int conflicts = 0;
     scorePlacement(ram, size, g, src.cell, src.stride, src.base, 1 << 30, conflicts, nullptr, &src.learned, src.hiOff, src.hiMask);
-    defs = findTables(ram, size, src.B, src.learned);
-    sinceDefs = 0;
+    obs.clear();
+    observe(g);
+    solve(ram, size);
     fails = 0;
-    trusted = !defs.tables.empty() && defs.total >= 8 && defs.agree * 100 >= defs.total * 85;
+    trusted = defs.complete;
+    learnPairs(ram, size, g);
+    findBounds(ram, size, g, 320 / (src.B * unit) + 2);
+    boundsAge = 8;
+    roomProof(ram, size, g);
+  }
+
+  // remember the cells on screen: where each is in the map and the block drawn there
+  void observe(const Grid& g) {
+    if(obs.size() > 20000) return;
+    for(int y = 0; y < g.bh; y++) for(int x = 0; x < g.bw; x++) {
+      int i = y * g.bw + x;
+      if(!g.ok[i]) continue;
+      obs[src.base + (long)(g.by0 + y) * src.stride + (long)(g.bx0 + x) * src.cell] = g.b[i];
+    }
+  }
+
+  // solve the block tables from the cells seen (see solveDefs); the blocks known by value follow the
+  // cells' values with the solved ninth bit
+  void solve(const uint8_t* ram, long size) {
+    std::vector<Obs> list;
+    list.reserve(obs.size());
+    for(auto& kv : obs) list.push_back({kv.first, kv.second});
+    std::sort(list.begin(), list.end(), [](const Obs& a, const Obs& b) { return a.addr < b.addr; });
+    defs = solveDefs(ram, size, src.B, src.cell, list, src.hiOff, src.hiMask);
+    obsSolved = obs.size();
+    sinceDefs = 0;
+    if(defs.solved && (defs.hiOff != src.hiOff || defs.hiMask != src.hiMask)) {
+      src.hiOff = defs.hiOff; src.hiMask = defs.hiMask;
+    }
+    // blocks by value, from every cell seen (a value whose cells show different blocks is not known)
+    src.learned.clear();
+    mixed.clear();
+    for(auto& o : list) {
+      unsigned v = cellValue(ram, size, src, o.addr);
+      if(v == ~0u || mixed.count(v)) continue;
+      auto it = src.learned.find(v);
+      if(it == src.learned.end()) src.learned[v] = o.b;
+      else if(!(it->second == o.b)) { src.learned.erase(it); mixed.insert(v); }
+    }
   }
 
   // tile word at scroll-space tile (tx, ty)
   bool tile(const uint8_t* ram, long size, long tx, long ty, uint16_t& word) const {
-    if(!src.valid) return false;
+    if(!src.valid || !bounded) return false;
     auto fdiv = [](long a, long b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
     long bx = fdiv(tx - src.px, src.B), by = fdiv(ty - src.py, src.B);
     if(bx < rx0 || bx > rx1 || by < ry0 || by > ry1) return false;   // past the room
@@ -788,7 +1011,7 @@ inline void shareBounds(Track* const* tracks, int count, const bool* together) {
     if(!t.src.valid || !t.trusted) continue;
     for(int j = 0; j < count; j++) {
       const Track& o = *tracks[j];
-      if(j == k || !together[k * count + j] || !o.src.valid || !o.trusted) continue;
+      if(j == k || !together[k * count + j] || !o.src.valid || !o.trusted || !o.bounded) continue;
       if(o.src.stride != t.src.stride || o.src.cell != t.src.cell || o.src.B != t.src.B || o.src.px != t.src.px || o.src.py != t.src.py) continue;
       t.rx0 = std::min(t.rx0, o.bx0); t.rx1 = std::max(t.rx1, o.bx1);
       t.ry0 = std::min(t.ry0, o.by0); t.ry1 = std::max(t.ry1, o.by1);

@@ -194,6 +194,7 @@ Tools in `tools/`:
 - `gamepad-e2e.mjs`: controller-only end-to-end test against a running server, with a simulated standard pad or a generic Bluetooth pad.
 - `headless.mjs`: run a ROM in Node and report speed.
 - `dump-layers.mjs`: write every captured layer as an image.
+- `ext-check.mjs`: play a ROM from a save state headless and check the widescreen margins against what the console draws when the same spot is on screen (wrong, missing and flickering pixels, when the margins first show, dropouts). `CORE=` compares another core build.
 - `survey.mjs`: play a ROM headless from a script (or a random wander) and log how it drives the PPU every few frames, with thumbnails; used to find what a game type has in common.
 - `screenshot.mjs` and `smoke.mjs`: drive the app in headless Chromium.
 

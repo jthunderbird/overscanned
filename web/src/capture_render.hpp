@@ -16,8 +16,14 @@
 //   * a background extends only from its map in work RAM once that map is trusted (see Track in
 //     map_source.hpp); mode 7 extends from video memory (it holds the whole 1024 x 1024 map). Hi-res
 //     modes (5, 6) and offset-per-tile modes don't extend.
-//   * a work RAM map is used only once the layer has scrolled since it was found (a still picture's
-//     map holds only what's on screen). A layer whose video memory map stays unchanged while it scrolls
+//   * a work RAM map is used only once it is shown to be bigger than the screen (a still picture's
+//     map holds only what's on screen): the layer scrolled since it was found, video memory holds the
+//     map past the screen's edges, or its block table explains the screen and the room goes on past
+//     an edge (see Track::roomProof; layers of one room share the proof). Blocks never seen on screen
+//     come only from a block table that explains every block seen; else only blocks seen are drawn.
+//     The room ends at a featureless line (void, a flat colour) on every layer, or where the pairs of
+//     neighbouring cells stop matching what the screen showed.
+//   * a layer whose video memory map stays unchanged while it scrolls
 //     32 pixels or more is a repeating pattern (clouds, fog) and extends by wrapping, if it covers a
 //     tenth of the picture or more, or is scattered over most of it (dust, rain, stars).
 //   * if a layer that covers much of the screen has no trusted map, nothing extends (a half-drawn
@@ -923,8 +929,37 @@ inline int mosaicStart = 0;
 inline bool haveFirst = false;
 inline int firstLine = 1, lastLine = 224;
 
+// a background's featureless tile words: every pixel the same colour index, or transparent (see
+// mapsrc::BlankTest); characters can change, so the answers are kept for one frame
+struct LayerBlank : mapsrc::BlankTest {
+  BgReg bg{};
+  mutable std::unordered_map<uint16_t, bool> known;
+  bool blank(uint16_t word) const override {
+    auto it = known.find(word);
+    if(it != known.end()) return it->second;
+    bool flat = true;
+    unsigned words = 8 << bg.format, planes = 2u << bg.format;
+    int index = -1;
+    for(unsigned part = 0; part < (bg.tile16 ? 4u : 1u) && flat; part++) {
+      unsigned number = (word + (part & 1) + (part & 2 ? 16 : 0)) & 0x3ff;
+      unsigned address = bg.charBase + number * words;
+      for(unsigned row = 0; row < 8 && flat; row++) {
+        uint8_t px[8] = {};
+        for(unsigned plane = 0; plane < planes; plane += 2) {
+          uint16_t w = vram((address + row + plane * 4) & 0x7fff);
+          for(unsigned x = 0; x < 8; x++) px[x] |= (w >> (7 - x) & 1) << plane | (w >> (15 - x) & 1) << (plane + 1);
+        }
+        for(unsigned x = 0; x < 8 && flat; x++) { if(index < 0) index = px[x]; flat = px[x] == index; }
+      }
+    }
+    known.emplace(word, flat);
+    return flat;
+  }
+};
+
 // the work RAM maps of BG1-BG4 (see map_source.hpp) and where the field's scroll is in map space
 struct LayerMap {
+  LayerBlank blank;
   mapsrc::Track track;
   bool haveScroll = false;
   unsigned rawH = 0, rawV = 0;   // the field's scroll registers this frame
@@ -943,6 +978,7 @@ struct LayerMap {
   int spread = 0;                // share of the picture's 16 x 16 cells holding any of it (percent)
   bool wraps = false;            // extends as a repeating pattern this frame
   bool onOwn = false;            // `on` before the all-or-nothing rule (debugging)
+  bool big = false;              // covers much of the picture (see updateMaps)
 };
 inline LayerMap layerMaps[4];
 inline int searchTurn = 0;
@@ -1055,6 +1091,7 @@ inline void updateMaps(int visibleHeight) {
     LayerMap& lm = layerMaps[n];
     const BgReg& bg = m.bg[n];
     lm.on = false;
+    lm.big = false;
     if(bg.format == Affine || bg.format == Unused) { lm.haveScroll = false; continue; }
     lm.cover = total ? cover[n] * 100 / total : 0;
     lm.spread = cellTotal ? cells[n] * 100 / cellTotal : 0;
@@ -1069,6 +1106,7 @@ inline void updateMaps(int visibleHeight) {
       overlay = under;
     }
     bool big = total && cover[n] * 4 >= total && !overlay;
+    lm.big = big;
     if(hires || offsetPerTile || m.blank) { if(big) allMapped = false; continue; }
     unsigned h = bg.scrollX & 1023, v = bg.scrollY & 1023;
     if(!lm.haveScroll) {
@@ -1119,6 +1157,8 @@ inline void updateMaps(int visibleHeight) {
       // a layer already found, to look next to (the trusted one first)
       const mapsrc::Source* sib = nullptr;
       for(int k = 0; k < 4; k++) if(k != n && layerMaps[k].track.src.valid && (!sib || layerMaps[k].track.trusted)) sib = &layerMaps[k].track.src;
+      lm.blank.bg = bg; lm.blank.known.clear();
+      lm.track.blankTest = &lm.blank;
       lm.track.update(gameMem.data(), (long)gameMem.size(), vis, lm.x, lm.y, unit, sib);
     }
     if(lm.track.src.valid != lm.hadSource) { lm.hadSource = lm.track.src.valid; lm.foundX = lm.x; lm.foundY = lm.y; }
@@ -1156,7 +1196,26 @@ inline void updateMaps(int visibleHeight) {
     lm.wraps = pattern;
     lm.on = (lm.track.trusted && lm.scrolled) || pattern;
     lm.onOwn = lm.on;
-    if(big && !lm.on) allMapped = false;
+  }
+  {
+    // layers of one room (maps laid out alike, scrolling together) share the proof that the map is
+    // bigger than the screen: the floor may show nothing past the screen where the walls do
+    for(int k = 0; k < 4; k++) {
+      LayerMap& a = layerMaps[k];
+      if(!a.track.src.valid || !a.track.trusted || a.track.extends) continue;
+      for(int j = 0; j < 4; j++) {
+        const LayerMap& b = layerMaps[j];
+        if(j == k || !b.track.src.valid || !b.track.trusted || !b.track.extends || b.x != a.x || b.y != a.y) continue;
+        const mapsrc::Source &sa = a.track.src, &sb = b.track.src;
+        if(sa.stride != sb.stride || sa.cell != sb.cell || sa.B != sb.B) continue;
+        a.track.extends = true;
+        a.scrolled = true;
+        a.on = true;
+        a.onOwn = true;
+        break;
+      }
+    }
+    for(int n = 0; n < 4; n++) if(layerMaps[n].big && !layerMaps[n].on) allMapped = false;
   }
   {
     const mapsrc::Track* tracks[4];
@@ -1346,6 +1405,41 @@ EMSCRIPTEN_KEEPALIVE unsigned hd_dbg_line(int y, int n) { const auto& r = oversc
 EMSCRIPTEN_KEEPALIVE int hd_dbg_mapinfo(int n, int k) { auto& t = overscanned::layerMaps[n].track; auto& lm = overscanned::layerMaps[n];
   long v[] = {t.src.base, t.src.stride, t.src.B, t.src.px, t.src.py, t.slot, t.centreBx, lm.x, lm.y, (long)t.defs.tables.size(), (long)t.src.learned.size(), t.src.cell, t.rx0, t.rx1, t.ry0, t.ry1, (long)t.pairs.size(), (long)lm.pattern, (long)lm.scrolled, (long)t.extends, (long)lm.cover, (long)lm.onOwn, (long)t.trusted, (long)t.src.valid, (long)lm.spread, (long)lm.wraps};
   return (int)v[k]; }
+// where a map tile comes from: 0 no map/out of room/no cell, 1 seen on screen, 2 its own table entry
+// (a seen value the table explains), 3 table guessed from neighbouring values, 4 no block known
+EMSCRIPTEN_KEEPALIVE int hd_dbg_tilesrc(int n, int tx, int ty) {
+  auto& t = overscanned::layerMaps[n & 3].track;
+  const uint8_t* ram = overscanned::gameMem.data(); long size = (long)overscanned::gameMem.size();
+  if(!t.src.valid) return 0;
+  auto fdiv = [](long a, long b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+  long bx = fdiv(tx - t.src.px, t.src.B), by = fdiv(ty - t.src.py, t.src.B);
+  if(bx < t.rx0 || bx > t.rx1 || by < t.ry0 || by > t.ry1) return 0;
+  long addr = t.src.base + by * t.src.stride + bx * t.src.cell;
+  if(t.slot) { long a0 = t.src.base + by * t.src.stride + t.centreBx * t.src.cell; if(addr / t.slot != a0 / t.slot) return 0; }
+  unsigned v = overscanned::mapsrc::cellValue(ram, size, t.src, addr);
+  if(v == ~0u) return 0;
+  if(t.src.learned.count(v)) return 1;
+  return t.defs.tableFor(v) >= 0 ? 3 : 4;
+}
+// block tables: k = 0 count, 1 agree, 2 total, 3 hiOff, 4 hiMask, 5 + 2i table i's T, 6 + 2i its P
+EMSCRIPTEN_KEEPALIVE int hd_dbg_tables(int n, int k) {
+  auto& t = overscanned::layerMaps[n & 3].track;
+  if(k == 0) return (int)t.defs.tables.size();
+  if(k == 1) return t.defs.agree;
+  if(k == 2) return t.defs.total;
+  if(k == 3) return (int)t.src.hiOff;
+  if(k == 99) return t.defs.complete;
+  if(k == 4) return (int)t.src.hiMask;
+  int i = (k - 5) / 2;
+  if(i >= (int)t.defs.tables.size()) return -1;
+  return (int)((k - 5) % 2 ? t.defs.tables[i].P : t.defs.tables[i].T);
+}
+// featureless cells of a line: blank * 10000 + cells
+EMSCRIPTEN_KEEPALIVE int hd_dbg_blank(int n, int across, int k, int from, int to) {
+  auto& t = overscanned::layerMaps[n & 3].track; int b = 0, c = 0;
+  for(int j = from; j <= to; j++) { c++; b += across ? t.blankCell(overscanned::gameMem.data(), (long)overscanned::gameMem.size(), k, j) : t.blankCell(overscanned::gameMem.data(), (long)overscanned::gameMem.size(), j, k); }
+  return b * 10000 + c;
+}
 // layout: EXT_X | EXT_T << 8 | EXT_B << 16
 EMSCRIPTEN_KEEPALIVE unsigned hd_capture_ext_layout() { return overscanned::EXT_X | overscanned::EXT_T << 10 | overscanned::EXT_B << 20; }  // 10 bits each
 }
