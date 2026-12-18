@@ -11,7 +11,6 @@
 ![origingal](docs/img/snes-orig.png)
 ![overscanned](docs/img/snes-after.png)
 
-*Screens from the two original homebrew demos included in this repo. Left: original output. Right: Overscanned's HD view.*
 
 ## Download
 
