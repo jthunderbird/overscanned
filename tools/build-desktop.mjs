@@ -57,7 +57,10 @@ if (isMac) {
 }
 // macOS: compile straight into the .app (Bun's file copy fails there with ENOTSUP)
 const binFile = isMac ? join(app, 'Contents/MacOS/overscanned-server') : join(out, isWin ? 'Overscanned.exe' : `overscanned-${target}`);
-const args = ['build', 'desktop/main.mjs', '--compile', `--target=${BUN_TARGET}`, `--outfile=${binFile}`,
+// DESKTOP_NATIVE=1: build for the running Bun itself instead of downloading the target's runtime
+// (CI runs the baseline Bun on Windows: Bun 1.3 fails to extract the downloaded Windows baseline)
+const native = process.env.DESKTOP_NATIVE === '1';
+const args = ['build', 'desktop/main.mjs', '--compile', ...(native ? [] : [`--target=${BUN_TARGET}`]), `--outfile=${binFile}`,
   '--minify-syntax', `--define=OVERSCANNED_VERSION=${JSON.stringify(version)}`];
 if (isWin && process.platform === 'win32') {
   args.push('--windows-icon=desktop/icons/overscanned.ico', '--windows-title=Overscanned',

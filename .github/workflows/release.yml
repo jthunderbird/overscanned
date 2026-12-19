@@ -85,7 +85,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-latest, targets: windows-x64 }
+          # the baseline runtime itself (see tools/build-desktop.mjs, DESKTOP_NATIVE)
+          - { name: Windows, os: windows-latest, targets: windows-x64, native: '1', bun-url: 'https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-windows-x64-baseline.zip' }
           - { name: macOS, os: macos-latest, targets: macos-arm64 macos-x64 }
           - { name: Linux, os: ubuntu-latest, targets: linux-x64 linux-arm64 }
     runs-on: ${{ matrix.os }}
@@ -101,10 +102,17 @@ jobs:
           name: core
           path: web/public/core/
       - uses: oven-sh/setup-bun@v2
+        if: ${{ !matrix.bun-url }}
         with:
           bun-version: ${{ env.BUN_VERSION }}
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ matrix.bun-url }}
+        with:
+          bun-download-url: ${{ matrix.bun-url }}
       - name: Build
-        run: for t in ${{ matrix.targets }}; do bun tools/build-desktop.mjs "$t" "$VERSION"; done
+        env:
+          DESKTOP_NATIVE: ${{ matrix.native }}
+        run: bun --version && for t in ${{ matrix.targets }}; do bun tools/build-desktop.mjs "$t" "$VERSION"; done
       - name: Smoke test (start it, ask the server, stop it)
         run: |
           case "$RUNNER_OS" in
