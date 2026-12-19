@@ -15,9 +15,11 @@ import { spawnSync } from 'node:child_process';
 
 const root = join(import.meta.dir, '..');
 const [target, version = 'dev'] = process.argv.slice(2);
+// x64 uses Bun's baseline builds: the default ones need AVX2 (2013+ CPUs) and die with "Illegal
+// instruction" on older PCs. The server's speed hardly matters: the games run in the browser.
 const BUN_TARGET = {
-  'windows-x64': 'bun-windows-x64', 'macos-arm64': 'bun-darwin-arm64', 'macos-x64': 'bun-darwin-x64',
-  'linux-x64': 'bun-linux-x64', 'linux-arm64': 'bun-linux-arm64',
+  'windows-x64': 'bun-windows-x64-baseline', 'macos-arm64': 'bun-darwin-arm64', 'macos-x64': 'bun-darwin-x64-baseline',
+  'linux-x64': 'bun-linux-x64-baseline', 'linux-arm64': 'bun-linux-arm64',
 }[target];
 if (!BUN_TARGET) {
   console.error('usage: bun tools/build-desktop.mjs <windows-x64|macos-arm64|macos-x64|linux-x64|linux-arm64> [version]');
