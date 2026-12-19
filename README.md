@@ -14,9 +14,17 @@
 
 ## Download
 
-Every [release](https://github.com/jthunderbird/overscanned/releases) has:
+**Just want to play?** Get the program for your computer from the [latest release](https://github.com/jthunderbird/overscanned/releases/latest) and double-click it. Nothing else to install:
 
-- `overscanned-<version>.zip`: the ready-to-run app (server, web app and the prebuilt WebAssembly core). Unzip, then `./serve.sh` (Docker or Podman) or `npm start` (Node 18+).
+- **Windows**: `Overscanned-<version>-windows.exe`
+- **Mac**: `Overscanned-<version>-mac-apple-silicon.zip` (M1 and later) or `-mac-intel.zip`; unzip and open **Overscanned**
+- **Linux**: `overscanned-<version>-linux-x64` or `-linux-arm64` (`chmod +x`, then run)
+
+It opens the game in your browser, keeps your games and saves in an `Overscanned` folder next to itself (or in your home folder when that isn't writable), turns on **Add to library**, and lists the `https://` addresses for your phone, tablet or TV. The programs aren't signed with paid certificates yet: Windows asks once (**More info > Run anyway**), the Mac once (**System Settings > Privacy & Security > Open Anyway**). The release notes walk through it. They are built from `desktop/main.mjs` with [Bun](https://bun.sh) (`bun tools/build-desktop.mjs <target>`).
+
+For a home server, every release also has:
+
+- `overscanned-<version>.zip`: the server, web app and the prebuilt WebAssembly core. Unzip, then `./serve.sh` (Docker or Podman) or `npm start` (Node 18+).
 - A container image: `docker run -p 35080:8080 -p 35443:8443 -v ./roms:/roms:ro -v overscanned-data:/data ghcr.io/jthunderbird/overscanned:latest`
 
 Or clone this repository and run it from source as below.

@@ -11,3 +11,7 @@ certs/
 .env
 __pycache__/
 gamepad-e2e.png
+
+# desktop builds (tools/build-desktop.mjs)
+dist/
+desktop/assets.gen.mjs

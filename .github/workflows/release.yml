@@ -15,6 +15,8 @@ permissions:
 
 env:
   EMSDK_IMAGE: emscripten/emsdk:7.0.5
+  # 1.3 makes ~100 MB programs; 1.5 makes ~165 MB
+  BUN_VERSION: 1.3.14
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
@@ -76,6 +78,58 @@ jobs:
           name: zip
           path: dist/*.zip*
 
+  desktop:
+    name: Desktop program (${{ matrix.name }})
+    needs: [core, package]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, targets: windows-x64 }
+          - { name: macOS, os: macos-latest, targets: macos-arm64 macos-x64 }
+          - { name: Linux, os: ubuntu-latest, targets: linux-x64 linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: core
+          path: web/public/core/
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Build
+        run: for t in ${{ matrix.targets }}; do bun tools/build-desktop.mjs "$t" "$VERSION"; done
+      - name: Smoke test (start it, ask the server, stop it)
+        run: |
+          case "$RUNNER_OS" in
+            Windows) tools/desktop-smoke.sh dist/desktop/Overscanned.exe ;;
+            macOS)   tools/desktop-smoke.sh dist/desktop/Overscanned-macos-arm64/Overscanned.app/Contents/MacOS/overscanned-server ;;
+            Linux)   tools/desktop-smoke.sh dist/desktop/overscanned-linux-x64 ;;
+          esac
+      - name: Name the files for the release
+        run: |
+          mkdir -p out
+          for t in ${{ matrix.targets }}; do
+            case "$t" in
+              windows-x64) cp dist/desktop/Overscanned.exe "out/Overscanned-$VERSION-windows.exe" ;;
+              macos-arm64) ditto -c -k --keepParent dist/desktop/Overscanned-macos-arm64/Overscanned.app "out/Overscanned-$VERSION-mac-apple-silicon.zip" ;;
+              macos-x64)   ditto -c -k --keepParent dist/desktop/Overscanned-macos-x64/Overscanned.app "out/Overscanned-$VERSION-mac-intel.zip" ;;
+              linux-*)     cp "dist/desktop/overscanned-$t" "out/overscanned-$VERSION-$t" ;;
+            esac
+          done
+          cd out && for f in *; do sha256sum "$f" > "$f.sha256" 2>/dev/null || shasum -a 256 "$f" > "$f.sha256"; done
+          ls -la
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.name }}
+          path: out/*
+
   image:
     name: Container image
     needs: core
@@ -117,16 +171,30 @@ jobs:
   release:
     name: Publish the release
     if: github.ref_type == 'tag'
-    needs: [package, image]
+    needs: [package, image, desktop]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: desktop/release-notes.md
       - uses: actions/download-artifact@v8
         with:
           name: zip
           path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist/
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          URL: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}
+        run: sed -e "s|{{VERSION}}|$VERSION|g" -e "s|{{URL}}|$URL|g" desktop/release-notes.md > notes.md
       - uses: softprops/action-gh-release@v3
         with:
           name: Overscanned ${{ needs.package.outputs.version }}
+          body_path: notes.md
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

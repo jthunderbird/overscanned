@@ -266,6 +266,6 @@ createHttp(wrap(false)).listen(PORT, '0.0.0.0', () => {
   console.log(`  Saves: ${SAVE_DIR}`);
   console.log(`  Adding games from the app: ${ROM_UPLOAD ? 'on (ROM_UPLOAD=1)' : 'off'}`);
   console.log(`  http://localhost:${PORT}/`);
-  if (httpsServer) console.log(`  https on port ${HTTPS_PORT} (container addresses: ${ips.join(', ') || 'none'})`);
+  if (httpsServer) console.log(`  https on port ${HTTPS_PORT} (addresses: ${ips.join(', ') || 'none'})`);
   else console.log('  no TLS certificate found: LAN devices will not get controller/audio access (browser rule)');
 });

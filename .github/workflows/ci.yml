@@ -11,6 +11,7 @@ permissions:
 
 env:
   EMSDK_IMAGE: emscripten/emsdk:7.0.5
+  BUN_VERSION: 1.3.14
 
 jobs:
   check:
@@ -25,7 +26,7 @@ jobs:
 
       - name: Syntax-check the JavaScript
         run: |
-          find server tools web/public/js -name '*.mjs' -o -name '*.js' | grep -v '/core/' | while read -r f; do
+          find server tools desktop web/public/js -name '*.mjs' -o -name '*.js' | grep -v '/core/' | while read -r f; do
             node --check "$f" || exit 1
           done
 
@@ -48,6 +49,15 @@ jobs:
         run: |
           git diff --quiet -- web/public/core/version.txt || \
             echo "::warning::web/public/core differs from a fresh build. Run ./build.sh and commit web/public/core."
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build and start the Linux desktop program
+        run: |
+          bun tools/build-desktop.mjs linux-x64 "0.0.0-ci.${GITHUB_SHA::7}"
+          tools/desktop-smoke.sh dist/desktop/overscanned-linux-x64
 
       - name: Build the container image
         run: docker build -t overscanned:ci .
