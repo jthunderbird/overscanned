@@ -9,7 +9,7 @@
 //   macos-*      Overscanned.app (zip it for release; ad-hoc signed when built on macOS)
 //   linux-*      overscanned-linux-<arch>
 // Build web/public/core first (./build.sh, or the committed core).
-import { readdirSync, statSync, writeFileSync, mkdirSync, rmSync, copyFileSync, chmodSync } from 'node:fs';
+import { readdirSync, statSync, readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -47,8 +47,15 @@ console.log(`embedding ${files.length} web files`);
 const out = join(root, 'dist/desktop');
 mkdirSync(out, { recursive: true });
 const isMac = target.startsWith('macos'), isWin = target === 'windows-x64';
-const binName = isWin ? 'Overscanned.exe' : `overscanned-${target}`;
-const args = ['build', 'desktop/main.mjs', '--compile', `--target=${BUN_TARGET}`, `--outfile=${join(out, binName)}`,
+const app = join(out, `Overscanned-${target}`, 'Overscanned.app');
+if (isMac) {
+  rmSync(join(out, `Overscanned-${target}`), { recursive: true, force: true });
+  mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
+  mkdirSync(join(app, 'Contents/Resources'), { recursive: true });
+}
+// macOS: compile straight into the .app (Bun's file copy fails there with ENOTSUP)
+const binFile = isMac ? join(app, 'Contents/MacOS/overscanned-server') : join(out, isWin ? 'Overscanned.exe' : `overscanned-${target}`);
+const args = ['build', 'desktop/main.mjs', '--compile', `--target=${BUN_TARGET}`, `--outfile=${binFile}`,
   '--minify-syntax', `--define=OVERSCANNED_VERSION=${JSON.stringify(version)}`];
 if (isWin && process.platform === 'win32') {
   args.push('--windows-icon=desktop/icons/overscanned.ico', '--windows-title=Overscanned',
@@ -61,13 +68,7 @@ if (r.status !== 0) process.exit(r.status || 1);
 // 3. macOS: wrap in an .app whose launcher opens the server in a Terminal window (so it can be
 //    seen and closed), with the logo icon
 if (isMac) {
-  const app = join(out, `Overscanned-${target}`, 'Overscanned.app');
-  rmSync(join(out, `Overscanned-${target}`), { recursive: true, force: true });
-  mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
-  mkdirSync(join(app, 'Contents/Resources'), { recursive: true });
-  copyFileSync(join(out, binName), join(app, 'Contents/MacOS/overscanned-server'));
-  chmodSync(join(app, 'Contents/MacOS/overscanned-server'), 0o755);
-  rmSync(join(out, binName));
+  chmodSync(binFile, 0o755);
   writeFileSync(join(app, 'Contents/MacOS/Overscanned'), `#!/bin/sh
 # Runs the Overscanned server in a Terminal window: close the window to stop it.
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -77,7 +78,7 @@ xattr -d com.apple.quarantine "$here/overscanned-server" 2>/dev/null
 exec open -a Terminal "$here/overscanned-server"
 `);
   chmodSync(join(app, 'Contents/MacOS/Overscanned'), 0o755);
-  copyFileSync(join(root, 'desktop/icons/overscanned.icns'), join(app, 'Contents/Resources/overscanned.icns'));
+  writeFileSync(join(app, 'Contents/Resources/overscanned.icns'), readFileSync(join(root, 'desktop/icons/overscanned.icns')));
   const v = /^\d+\.\d+\.\d+$/.test(version) ? version : '0.0.0';
   writeFileSync(join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -101,6 +102,6 @@ exec open -a Terminal "$here/overscanned-server"
   }
   console.log(`built ${app}`);
 } else {
-  if (!isWin) chmodSync(join(out, binName), 0o755);
-  console.log(`built ${join(out, binName)}`);
+  if (!isWin) chmodSync(binFile, 0o755);
+  console.log(`built ${binFile}`);
 }

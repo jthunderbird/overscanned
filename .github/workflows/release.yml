@@ -82,7 +82,7 @@ jobs:
     name: Desktop program (${{ matrix.name }})
     needs: [core, package]
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - { name: Windows, os: windows-latest, targets: windows-x64 }
