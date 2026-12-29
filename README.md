@@ -72,7 +72,7 @@ sudo udevadm control --reload && sudo udevadm trigger   # then switch the contro
 **Pair with the device you play on:** USB and **Bluetooth** controllers also work like on a console: pair the controller with that device's operating system, open the page, and press any button. Browsers only reveal a controller after its first button press. The controller is then announced and used straight away:
 
 - **Library:** d-pad to choose, **A** to play. The last game is offered as **Continue**.
-- **In game:** **Select + Start** (or the Home/Guide button) opens the menu, with save/load state (4 slots), HD ↔ Classic, scene preset, reset, switch game, remap controller and fullscreen. **B** closes it. Disconnecting a controller pauses the game.
+- **In game:** **Select + Start** (or the Home/Guide button) opens the menu, with save/load state (10 slots), HD ↔ Classic, scene preset, reset, switch game, remap controller and fullscreen. **B** closes it. Disconnecting a controller pauses the game.
 - **Layouts:** standard-layout pads (Xbox, PlayStation, Switch Pro, 8BitDo and most Bluetooth pads) work without setup, and buttons are mapped by position (bottom = B, right = A, left = Y, top = X). Pads that report a non-standard layout get a best guess, including POV-hat d-pads; if a button is wrong, use **Remap controller** (saved per controller model).
 - **Players:** two controllers map to players 1 and 2.
 - **Sound** starts after the first click, tap or key press on that device. Browsers don't count controller presses as permission for audio.
@@ -149,7 +149,7 @@ A tilted floor is a trapezoid, which leaves empty wedges on screen. **Fill scree
 
 ### Save states
 
-F2 saves and F4 loads the current slot (1-4, chosen in the in-game menu), and saves are kept on the server for every device. Opening a game resumes its most recent save state (menu: **Start from last save state**, on by default; **Reset game** starts over).
+F2 saves and F4 loads the current slot (1-10, chosen in the in-game menu), and saves are kept on the server for every device. Opening a game resumes its most recent save state (menu: **Start from last save state**, on by default; **Reset game** starts over).
 
 ### Game types
 

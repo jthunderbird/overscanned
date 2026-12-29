@@ -650,8 +650,9 @@ function closeMenu() {
   last = performance.now();
 }
 
-const slotPrev = () => { state.slot = state.slot > 1 ? state.slot - 1 : 4; };
-const slotNext = () => { state.slot = (state.slot % 4) + 1; };
+const SLOTS = 10;
+const slotPrev = () => { state.slot = state.slot > 1 ? state.slot - 1 : SLOTS; };
+const slotNext = () => { state.slot = (state.slot % SLOTS) + 1; };
 function setLook(name) {
   setSettings(applyLook(state.settings, name));
   toast(`Look: ${LOOKS[name].name}`);
