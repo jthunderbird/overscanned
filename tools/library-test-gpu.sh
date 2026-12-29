@@ -22,7 +22,8 @@ rsync -a --delete "$library/" "$host:overscanned-test/library/"
 rsync -a "$report/" "$host:overscanned-test/reports/$name/"
 
 status=0
-ssh -o BatchMode=yes "$host" bash -s -- "$name" "$which" "${extra[@]}" <<'REMOTE' || status=$?
+# (ssh joins its arguments into one command line for the remote shell: quote each)
+ssh -o BatchMode=yes "$host" bash -s -- "$(printf '%q ' "$name" "$which" "${extra[@]}")" <<'REMOTE' || status=$?
 set -euo pipefail
 name=$1 which=$2; shift 2
 cd ~/overscanned-test

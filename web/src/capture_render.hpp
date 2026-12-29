@@ -15,7 +15,10 @@
 // edges, and extra rows above the first line and below the last, from those maps:
 //   * a background extends only from its map in work RAM once that map is trusted (see Track in
 //     map_source.hpp); mode 7 extends from video memory (it holds the whole 1024 x 1024 map). Hi-res
-//     modes (5, 6) and offset-per-tile modes don't extend.
+//     modes (5, 6) and offset-per-tile modes don't extend from work RAM.
+//   * a band of 8 or more lines in another BG mode than the field (a sky above a mode 7 floor) extends
+//     each layer that fills 40% of the band or more by wrapping its video memory map, as the console
+//     would on a wider screen; in offset-per-tile modes the edge columns' offsets continue.
 //   * a work RAM map is used only once it is shown to be bigger than the screen (a still picture's
 //     map holds only what's on screen): the layer scrolled since it was found, video memory holds the
 //     map past the screen's edges, or its block table explains the screen and the room goes on past
@@ -33,7 +36,8 @@
 //     continue the field, also on lines where the game uses a layer for something else (a text box)
 //     or hides it; extension rows use the registers of the nearest line showing the field.
 //   * sprites: those showing on screen, and those touching one of them, extend past the edges (games
-//     park unused sprites just off screen).
+//     park unused sprites just off screen). A line whose sprites cover 15/16 of its columns (a band of
+//     haze or fog) mirrors its own sprite pixels into the sides instead.
 //   * windows (the hardware masks) are evaluated with the real coordinates, so columns outside 0-255
 //     are outside every window, except that an inverted window hiding only a strip of up to 16
 //     columns at the screen's edges (an edge mask) doesn't extend.
@@ -307,6 +311,10 @@ struct LineRenderer {
   bool sidesOnly = false;         // a real line's map extension (drawn at the frame's end)
   bool mapOn[4] = {};             // background drawn from its work RAM map on this row
   bool wrapOn[4] = {};            // background drawn from video memory, wrapping (a repeating pattern)
+  bool spriteBand = false;        // this real line's sprites span the screen: its sides mirror them
+  int bandPal = 0;                // the band's palette (other sprites on the line aren't mirrored)
+  int bandL = 0, bandR = W;       // the columns the sides mirror from (edge masks excluded)
+  uint8_t objIndex[H][W], objZ[H][W];   // each real line's sprite pixels from the console's pass
   long mapX[4], mapY[4];          // its scroll in map space (unwrapped)
 
   static int ix(int x) { return x + EXT_X; }
@@ -596,18 +604,21 @@ struct LineRenderer {
   // mode 4 has one entry, bit 15 choosing vertical; modes 2 and 6 have a second row for vertical).
   void offsetPerTile(const BgReg& b, uint8_t source, int hx, unsigned& px, unsigned& py, int row) const {
     unsigned tw = b.tile16 || hires() ? 16 : 8;
-    int column = hx + (int)(b.scrollX << hires() & 7);
+    // past the console's columns the edge column's offsets continue (as if BG3 held that entry for
+    // every column beyond it)
+    int last = (W << hires()) - 1, hc = hx < 0 ? 0 : hx > last ? last : hx, past = hx - hc;
+    int column = hc + (int)(b.scrollX << hires() & 7);
     if(column < (int)tw) return;
     const BgReg& b3 = io.bg[2];
     unsigned ox = column - tw + ((b3.scrollX & ~7u) << hires());   // mapEntry wraps at the map's size
     unsigned valid = 0x2000 << source;
     unsigned h = mapEntry(b3, ox, b3.scrollY);
     if(io.mode == 4) {
-      if(h & valid) { if(h & 0x8000) py = row + h; else px = column + (h & ~7u); }
+      if(h & valid) { if(h & 0x8000) py = row + h; else px = column + past + (h & ~7u); }
       return;
     }
     unsigned v = mapEntry(b3, ox, b3.scrollY + 8);
-    if(h & valid) px = column + (h & ~7u);
+    if(h & valid) px = column + past + (h & ~7u);
     if(v & valid) py = row + v;
   }
 
@@ -730,6 +741,7 @@ struct LineRenderer {
         if(c) { index[x] = t.pal + c; z[x] = t.z; }
       }
     }
+    if(y >= 0 && y < H) { memcpy(objIndex[y], index, W); memcpy(objZ[y], z, W); }
     for(int x = 0; x < 256; x++) {
       if(!z[x]) continue;
       uint8_t source = index[x] < 192 ? OBJ_LOW : OBJ_HIGH;
@@ -790,11 +802,24 @@ struct LineRenderer {
     memset(index + ix(x0), 0, x1 - x0);
     memset(z + ix(x0), 0, x1 - x0);
     bool any = false;
+    // a band of sprites over the whole width (haze, fog, a gradient strip): the sides mirror the
+    // line's own sprite pixels, the column next to the edge first
+    if(real && sidesOnly && spriteBand && y >= 0 && y < H) {
+      int span = bandR - bandL;
+      for(int X = x0; X < x1; X++) {
+        if(X >= bandL && X < bandR) continue;
+        int d = X < bandL ? bandL - 1 - X : X - bandR;   // distance past the edge
+        d %= 2 * span; if(d >= span) d = 2 * span - 1 - d;
+        int m = X < bandL ? bandL + d : bandR - 1 - d;
+        if(!objZ[y][m] || (objIndex[y][m] >> 4) != bandPal) continue;
+        index[ix(X)] = objIndex[y][m]; z[ix(X)] = objZ[y][m]; any = true;
+      }
+    }
     // last to first, so the sprite first in OAM order ends up on top (as on the console)
     for(int n = 127; n >= 0; n--) {
       int k = (o.firstSprite + n) & 127;
       const OamEntry& s = objects[k];
-      if(!anchored[k]) continue;
+      if(!anchored[k] || (real && spriteBand)) continue;
       unsigned w, h;
       spriteSize(o, s, w, h);
       int ty = s.y;
@@ -1303,6 +1328,27 @@ inline void captureFrameEnd(int visibleHeight) {
     for(int y = firstLine; y <= lastLine; y++) if(lineDone[y] && fieldLine(y)) { firstIO = lineIO[y]; break; }
     for(int y = lastLine; y >= firstLine; y--) if(lineDone[y] && fieldLine(y)) { lastIO = lineIO[y]; break; }
     const PpuRegs fieldIO = lineIO[(firstLine + lastLine) / 2];
+    // bands of lines in another BG mode than the field (a sky or distant mountains above a mode 7
+    // floor, a status strip): a layer that fills much of its band extends as the console would draw
+    // it on a wider screen, wrapping its video memory map (with the edge columns' offsets in
+    // offset-per-tile modes)
+    bool bandWrap[H][4] = {};
+    for(int y0 = 1; y0 <= visibleHeight && y0 < H;) {
+      int mode = lineIO[y0].mode;
+      int y1 = y0;
+      while(y1 + 1 <= visibleHeight && y1 + 1 < H && lineDone[y1 + 1] && lineIO[y1 + 1].mode == mode) y1++;
+      if(lineDone[y0] && mode != fieldIO.mode && mode != 7 && y1 - y0 + 1 >= 8) {
+        for(int n = 0; n < 4; n++) {
+          long fill = 0, total = 0;
+          for(int y = y0; y <= y1; y++) {
+            if(lineIO[y].blank) continue;
+            for(int x = 0; x < W; x += 2) { total++; fill += (cap.planes[n][y][x] & 0xff0000) != 0; }
+          }
+          if(total && fill * 5 >= total * 2) for(int y = y0; y <= y1; y++) bandWrap[y][n] = true;
+        }
+      }
+      y0 = y1 + 1;
+    }
     // the sides of every real line
     if(cap.curX) {
       l.real = true; l.sidesOnly = true;
@@ -1319,7 +1365,10 @@ inline void captureFrameEnd(int visibleHeight) {
           other |= !l.mapOn[n] && lm.on && lm.track.trusted && lm.scrolled;
         }
         other |= !fieldLine(y);
-        if(other) { l.io = fieldIO; mapRow(l); }
+        bool band = false;
+        for(int n = 0; n < 4; n++) band |= bandWrap[y][n];
+        if(band) for(int n = 0; n < 4; n++) { l.mapOn[n] = false; l.wrapOn[n] = bandWrap[y][n]; }
+        else if(other) { l.io = fieldIO; mapRow(l); }
         // the columns an edge mask hides are drawn with the sides (the extension's planes only)
         int sl = 0, sr = W;
         auto strip = [&](bool used, unsigned lo, unsigned hi) {
@@ -1330,24 +1379,38 @@ inline void captureFrameEnd(int visibleHeight) {
         bool oneUsed = false, twoUsed = false;
         for(int n = 0; n < 4; n++) {
           const WinSel& wl = l.io.bg[n].win;
-          if(l.mapOn[n]) { oneUsed |= wl.en1 && wl.inv1; twoUsed |= wl.en2 && wl.inv2; }
+          if(l.mapOn[n] || l.wrapOn[n]) { oneUsed |= wl.en1 && wl.inv1; twoUsed |= wl.en2 && wl.inv2; }
         }
         oneUsed |= l.io.math.win.en1 && l.io.math.win.inv1;
         twoUsed |= l.io.math.win.en2 && l.io.math.win.inv2;
         strip(oneUsed, l.io.left1, l.io.right1);
         strip(twoUsed, l.io.left2, l.io.right2);
+        // (counted between the edge masks; the band is the line's most common sprite palette)
+        int spriteCols = 0, pals[16] = {};
+        for(int x = sl; x < sr; x++) if(l.objZ[y][x]) { spriteCols++; pals[l.objIndex[y][x] >> 4]++; }
+        l.spriteBand = sr > sl && spriteCols >= (sr - sl) * 15 / 16;
+        l.bandPal = (int)(std::max_element(pals, pals + 16) - pals);
+        l.bandL = sl; l.bandR = sr;
         l.x0 = -cap.curX; l.x1 = sl; l.render();
         l.x0 = sr; l.x1 = W + cap.curX; l.render();
       }
-      l.sidesOnly = false;
+      l.sidesOnly = false; l.spriteBand = false;
     }
     // rows above the first drawn line and below the last (lines the game blanks count as outside)
     l.real = false;
     l.x0 = -cap.curX; l.x1 = W + cap.curX;
     int top = 1 - cap.curTop;
-    l.io = firstIO; mapRow(l);
+    // (next to a band line, the rows continue that line's band: a sky goes on up)
+    auto bandRows = [&](int y) {
+      bool band = false;
+      for(int n = 0; n < 4; n++) band |= bandWrap[y][n];
+      if(!band) return;
+      l.io = lineIO[y]; mapRow(l);
+      for(int n = 0; n < 4; n++) { l.mapOn[n] = false; l.wrapOn[n] = bandWrap[y][n]; }
+    };
+    l.io = firstIO; mapRow(l); bandRows(firstLine);
     if(cap.curTop && top < firstLine) for(int y = top; y < firstLine; y++) { l.y = y; l.render(); }
-    l.io = lastIO; mapRow(l);
+    l.io = lastIO; mapRow(l); bandRows(lastLine);
     int last = visibleHeight + cap.curBottom;
     if(last > H + EXT_B - 1) last = H + EXT_B - 1;
     if(cap.curBottom && last > lastLine) for(int y = lastLine + 1; y <= last; y++) { l.y = y; l.render(); }
@@ -1411,6 +1474,7 @@ EMSCRIPTEN_KEEPALIVE unsigned hd_dbg_vram(unsigned a) { return overscanned::vram
 EMSCRIPTEN_KEEPALIVE unsigned hd_dbg_bg(int n) { const auto& b = overscanned::lastIO.bg[n & 3]; return b.mapBase | b.mapSize << 16 | b.tile16 << 18 | overscanned::lastIO.mode << 20; }
 EMSCRIPTEN_KEEPALIVE int hd_dbg_maptile(int n, int tx, int ty) { uint16_t w; return overscanned::layerMaps[n].track.tile(overscanned::gameMem.data(), (long)overscanned::gameMem.size(), tx, ty, w) ? w : -1; }
 EMSCRIPTEN_KEEPALIVE int hd_dbg_pairs(int n, int across, int k, int step, int from, int to) { int kn, t; overscanned::layerMaps[n].track.pairFraction(overscanned::gameMem.data(), (long)overscanned::gameMem.size(), across, k, step, from, to, kn, t); return kn * 10000 + t; }
+EMSCRIPTEN_KEEPALIVE unsigned hd_dbg_linebg(int y, int n) { const auto& io = overscanned::lineIO[y & 255]; const auto& b = io.bg[n & 3]; return b.mapBase | b.mapSize << 16 | b.tile16 << 18 | io.mode << 20 | b.main << 24 | b.sub << 25; }
 EMSCRIPTEN_KEEPALIVE unsigned hd_dbg_line(int y, int n) { const auto& r = overscanned::lineIO[y & 255].bg[n & 3]; return (r.scrollX & 1023) | (r.scrollY & 1023) << 10 | (unsigned)overscanned::lineDone[y & 255] << 20 | (unsigned)overscanned::lineIO[y & 255].blank << 21; }
 EMSCRIPTEN_KEEPALIVE int hd_dbg_mapinfo(int n, int k) { auto& t = overscanned::layerMaps[n].track; auto& lm = overscanned::layerMaps[n];
   long v[] = {t.src.base, t.src.stride, t.src.B, t.src.px, t.src.py, t.slot, t.centreBx, lm.x, lm.y, (long)t.defs.tables.size(), (long)t.src.learned.size(), t.src.cell, t.rx0, t.rx1, t.ry0, t.ry1, (long)t.pairs.size(), (long)lm.pattern, (long)lm.scrolled, (long)t.extends, (long)lm.cover, (long)lm.onOwn, (long)t.trusted, (long)t.src.valid, (long)lm.spread, (long)lm.wraps};

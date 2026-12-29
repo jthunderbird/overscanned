@@ -16,7 +16,7 @@ const COMMON = {
   hudSplit: true,
   extrudeDensity: 1,
   extrudeShade: 0.45,
-  aspect: '4:3',
+  aspect: 'wide',  // widescreen (fills a wide screen from the map); '4:3' is the console's picture only
   dof: 1.2,
   focusRange: 24,
   focusZ: 0,

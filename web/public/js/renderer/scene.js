@@ -228,6 +228,9 @@ export function findGround(g, planes, slices, visible, maxDrop = 64) {
 // mode 1 like its field, with tilemaps at 5800/6000 instead of 6000/6800). Tile graphics bases are
 // left out: they change between areas of one field (Chrono Trigger's outdoor tiles). A setup the game
 // has never scrolled in is drawn flat and whole. On a core without word 11 the setup is the mode alone.
+// A screen with a quarter or more of its lines in mode 7 is that mode 7 setup, and always field (a
+// flight, a race, a world map): mode 7 moves its camera with the matrix, and an airship hovering in
+// place doesn't move at all.
 // state: { prev: Uint32Array(240 * 2) } kept by the caller. Returns { sig, moved, blank }.
 export function screenSetup(lines, visible, uiLines, state) {
   const count = new Map();
@@ -251,10 +254,16 @@ export function screenSetup(lines, visible, uiLines, state) {
     }
   }
   for (let y = 1; y <= visible; y++) for (let l = 0; l < 2; l++) state.prev[y * 2 + l] = lines[y * 16 + 3 + l];
-  let sig = -1, best = 0;
-  for (const [k, c] of count) if (c > best) { best = c; sig = k; }
+  let sig = -1, best = 0, m7Sig = -1, m7Best = 0, m7Lines = 0;
+  for (const [k, c] of count) {
+    if (c > best) { best = c; sig = k; }
+    if ((k & 7) === 7) { m7Lines += c; if (c > m7Best) { m7Best = c; m7Sig = k; } }
+  }
+  // a mode 7 floor under a sky band in another mode: the floor's setup is the screen's
+  if (m7Lines * 4 >= n) sig = m7Sig;
   let moved = false;
   for (const d of deltas) for (const c of d.values()) if (c >= n * 0.6) moved = true;
+  if (sig >= 0 && (sig & 7) === 7) moved = true;
   return { sig, moved, blank: n < 16 || lit < n * 0.5 };
 }
 

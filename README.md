@@ -143,6 +143,8 @@ There is no per-game code. Every game goes through the same rules, which read th
 
 **Filter scale** is 2x-8x; fixed-step filters repeat to get as close as they can (ScaleFX at "8x" is 3x twice = 9x). **Soften** samples the result bilinearly. The ports (`web/public/js/renderer/pixelfilters.js`) come from libretro's slang-shaders, with each author's licence kept next to the code; they treat transparency as its own colour so sprite and tile silhouettes get smoothed too.
 
+**Widescreen** (on by default since 0.5.0; Settings) shows more of the map past the console's 4:3 picture: the map from work RAM for scrolling rooms, the whole map for mode 7, the video memory map for bands in another mode (a sky above a mode 7 floor), and a band of sprites across the screen (distance haze) mirrored outward. Games already played keep their saved choice.
+
 A tilted floor is a trapezoid, which leaves empty wedges on screen. **Fill screen** (Camera section; 1 for RPGs) stretches each row of the playfield out to the screen edges, so the tilt stays as vertical foreshortening and depth of field. **Empty space** chooses the game's backdrop colour or black for whatever is left.
 
 ### Save states

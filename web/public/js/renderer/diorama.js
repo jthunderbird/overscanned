@@ -348,6 +348,12 @@ export class DioramaRenderer {
     this.uploadMode7(emu);
   }
 
+  mode7Textures() {
+    const gl = this.gl;
+    this.vramTex ||= this.texture(256, 128, gl.RG8UI, gl.RG_INTEGER, gl.UNSIGNED_BYTE, gl.NEAREST);
+    this.cgramTex ||= this.texture(256, 1, gl.RG8UI, gl.RG_INTEGER, gl.UNSIGNED_BYTE, gl.NEAREST);
+  }
+
   // Sharp mode 7 needs the frame's video memory and palette: the lines showing mode 7 (first, last),
   // or null when none does.
   uploadMode7(emu) {
@@ -360,8 +366,7 @@ export class DioramaRenderer {
     const vram = first < 0 ? null : emu.vramBytes?.();
     if (!vram) { this.m7 = null; return; }
     const gl = this.gl;
-    this.vramTex ||= this.texture(256, 128, gl.RG8UI, gl.RG_INTEGER, gl.UNSIGNED_BYTE, gl.NEAREST);
-    this.cgramTex ||= this.texture(256, 1, gl.RG8UI, gl.RG_INTEGER, gl.UNSIGNED_BYTE, gl.NEAREST);
+    this.mode7Textures();
     gl.bindTexture(gl.TEXTURE_2D, this.vramTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 128, gl.RG_INTEGER, gl.UNSIGNED_BYTE, vram);
     gl.bindTexture(gl.TEXTURE_2D, this.cgramTex);
@@ -497,6 +502,14 @@ export class DioramaRenderer {
     gl.uniform1i(u.uFieldCache, 2);
     this.bindTex(3, gl.TEXTURE_2D, this.mask[this.maskCur].tex);
     gl.uniform1i(u.uMask, 3);
+    // sharp mode 7's video memory and palette: always bound, since every sampler must point at a
+    // texture of its type (other passes leave float textures on units 4 and 5, and a mismatch fails
+    // the whole draw, which left the rows outside mode 7 stale)
+    this.mode7Textures();
+    this.bindTex(4, gl.TEXTURE_2D, this.vramTex);
+    this.bindTex(5, gl.TEXTURE_2D, this.cgramTex);
+    gl.uniform1i(u.uVram, 4);
+    gl.uniform1i(u.uCgram, 5);
     gl.uniform4i(u.uScreen, 0, 1, 256, this.visible + 1);
     gl.uniform1i(u.uSoft, settings.extSoft !== false ? 1 : 0);
     const z = new Float32Array(9);
@@ -827,6 +840,7 @@ export class DioramaRenderer {
     if (f === this.setupFrame) return this.menuScreen;
     this.setupFrame = f;
     const { sig, moved, blank } = screenSetup(this.lines, this.visible, this.uiLines, this.setupState);
+    this.setupSig = sig;
     if (blank || sig < 0) return this.menuScreen;  // fades and blank frames keep the last decision
     // a setup is field after it has moved like a camera for half a second, so a menu list or a window
     // sliding in never teaches the game's menu setup as field
@@ -952,7 +966,10 @@ export class DioramaRenderer {
         }
       }
     }
-    const q = (v, max) => Math.min(max, Math.max(0, Math.ceil((v + 6) / 8) * 8));
+    // (with soft edges the outer 40 pixels fade out: ask for them on top of what shows, so a far
+    // layer, a sky band behind a mode 7 floor, isn't drawn entirely inside the fade)
+    const fadeMargin = settings.extSoft !== false ? 40 : 0;
+    const q = (v, max) => Math.min(max, Math.max(0, Math.ceil((v + 6 + fadeMargin) / 8) * 8));
     const want = [q(Math.max(left, right), EXT.X), q(top, EXT.T), q(bottom, EXT.B)];
     // nothing is needed when the picture already covers the screen
     if (left <= 0 && right <= 0) want[0] = 0;

@@ -24,7 +24,8 @@ const gpu = opt('--gpu', 'gpu');
 const only = opt('--only');
 const startFilter = opt('--start');  // only start points whose name contains this
 const shots = !args.includes('--no-shots');
-// widescreen on (the way the project is meant to be played; the app's default is still 4:3)
+const debug = args.includes('--debug');   // print the renderer's scene decisions once a second
+// widescreen on (the app's default since 0.5.0; kept for older builds)
 const settingsPatch = { aspect: 'wide', ...(opt('--settings') ? JSON.parse(opt('--settings')) : {}) };
 const tag = opt('--tag', gpu);
 if (!reportDir || !url) {
@@ -36,7 +37,7 @@ const report = JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8'));
 // the fast tier's walk (library-test.mjs WALK), in key presses; 60 frames = 1 second
 const KEY = { B: 'KeyZ', A: 'KeyX', Y: 'KeyA', X: 'KeyS', START: 'Enter', UP: 'ArrowUp', DOWN: 'ArrowDown', LEFT: 'ArrowLeft', RIGHT: 'ArrowRight' };
 const WALK = [
-  { wait: 60 }, { shot: 'start' },
+  { wait: 150 }, { shot: 'start' },   // (new side areas fade in over about a second)
   { press: 'A', times: 4, gap: 30 }, { press: 'B', times: 4, gap: 30 },
   { hold: 'RIGHT', frames: 90 }, { hold: 'DOWN', frames: 90 }, { hold: 'LEFT', frames: 90 }, { shot: 'walk' }, { hold: 'UP', frames: 90 },
   { press: 'X', gap: 90 }, { shot: 'menu-x' }, { press: 'B', gap: 60 }, { press: 'B', gap: 60 },
@@ -82,7 +83,10 @@ for (const g of report.games) {
       }, [g.path, readFileSync(join(reportDir, run.stateFile)).toString('base64'), settingsPatch]);
       // sample the stats line once a second while the script runs
       const timer = setInterval(async () => {
-        try { result.samples.push(await page.evaluate(() => document.querySelector('#stats').textContent)); } catch { /* closing */ }
+        try {
+          result.samples.push(await page.evaluate(() => document.querySelector('#stats').textContent));
+          if (debug) console.log(await page.evaluate(() => { const o = window.overscanned, r = o.renderer, s = o.state.settings; const L = r.lines, modes = {}; for (let y = 1; y <= r.visible; y++) { const k = (L[y * 16] >>> 24) & 7; modes[k] = (modes[k] || 0) + 1; } const uiRows = []; for (let y = 1; y <= r.visible; y++) if ((r.uiLines[y >> 5] >>> (y & 31)) & 1) uiRows.push(y); return JSON.stringify({ ui: uiRows.length ? uiRows[0] + '-' + uiRows[uiRows.length - 1] + ' (' + uiRows.length + ')' : '', e: r.ext, sig: r.setupSig, modes, menu: r.menuScreen, sigs: [...(r.fieldSigs || [])], classic: s.classic, aspect: s.aspect, view: o.autoView, ext: r.wantExtend }); }));
+        } catch { /* closing */ }
       }, 1000);
       for (const st of WALK) {
         if (st.shot) {
