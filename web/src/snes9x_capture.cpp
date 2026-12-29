@@ -25,6 +25,8 @@ uint16_t vram(unsigned address) {
   return Memory.VRAM[address << 1] | Memory.VRAM[(address << 1) + 1] << 8;
 }
 uint16_t cgram(unsigned index) { return PPU.CGDATA[index & 0xff] & 0x7fff; }
+void* vramBytes() { return Memory.VRAM; }
+void* cgramWords() { return PPU.CGDATA; }
 const uint8_t* wram() { return Memory.RAM; }
 const uint8_t* cartRam(unsigned& size) {
   // save RAM, which is also the SA-1's BW-RAM

@@ -60,6 +60,7 @@ enum : int {
   LineBackdrop = 0, LineColor = 1, LineEnable = 2, LineScroll = 3,
   LineMode7A = 7, LineMode7C = 8, LineMode7XY = 9, LineMode7Ofs = 10,
   LineLayout = 11,  // per BG (8 bits each, BG1 lowest): tilemap base >> 10 (bits 0-4), tile base >> 12 (bits 5-7)
+  LineMode7Flags = 12,  // flip x, flip y, fill (2 bits), EXTBG, BG1 mosaic, BG2 mosaic: for the page's sharp mode 7
 };
 
 struct Sprite {
@@ -150,6 +151,8 @@ struct RawPpu {
 
 uint16_t vram(unsigned address);
 uint16_t cgram(unsigned index);
+void* vramBytes();      // video memory as bytes (low byte of each word first)
+void* cgramWords();     // the 256 palette words
 void readPpu(RawPpu& raw);
 void readOam(OamEntry* sprites);
 const uint8_t* wram();   // the console's 128 KiB of work RAM
@@ -876,6 +879,7 @@ struct LineRenderer {
     line[LineMode7C] = pair(io.m7.c, io.m7.d);
     line[LineMode7XY] = pair(io.m7.cx, io.m7.cy);
     line[LineMode7Ofs] = pair(io.m7.sx, io.m7.sy);
+    line[LineMode7Flags] = io.m7.flipX | io.m7.flipY << 1 | (io.m7.fill & 3) << 2 | io.extbg << 4 | io.bg[0].mosaic << 5 | io.bg[1].mosaic << 6;
     for(unsigned n = 0; n < 4; n++)
       line[LineLayout] |= ((io.bg[n].mapBase >> 10 & 31) | (io.bg[n].charBase >> 12 & 7) << 5) << (8 * n);
   }
@@ -1370,6 +1374,9 @@ inline void setExtend(int x, int top, int bottom) {
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void* hd_capture_planes() { return &overscanned::cap.planes[0][0][0]; }
 EMSCRIPTEN_KEEPALIVE void* hd_capture_lines() { return &overscanned::cap.lines[0][0]; }
+// video memory (64 KB) and palette (256 colours) as the frame ended, for the page's sharp mode 7
+EMSCRIPTEN_KEEPALIVE void* hd_vram() { return overscanned::vramBytes(); }
+EMSCRIPTEN_KEEPALIVE void* hd_cgram() { return overscanned::cgramWords(); }
 EMSCRIPTEN_KEEPALIVE void* hd_capture_sprites() { return &overscanned::cap.sprites[0]; }
 EMSCRIPTEN_KEEPALIVE unsigned hd_capture_frame() { return overscanned::cap.frame; }
 EMSCRIPTEN_KEEPALIVE unsigned hd_capture_height() { return overscanned::cap.visibleHeight; }

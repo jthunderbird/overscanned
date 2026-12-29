@@ -115,7 +115,7 @@ There is no per-game code. Every game goes through the same rules, which read th
 | What | General rule (hardware signal) |
 |---|---|
 | Side-on vs top-down | **Auto view**: when the camera moves, BG1 and BG2 scrolling together means a top-down map; different rates (parallax) mean a side-on scene. The decision is only made just after loading or at a scene cut (fade or blank), never mid-gameplay, so the camera can't swing while you play. |
-| Mode 7 scenes | Already drawn in perspective, so they're flattened automatically. |
+| Mode 7 scenes | Already drawn in perspective, so they're flattened automatically. Where the console skips map pixels (the far rows of a perspective floor, a zoomed-out map) the map is sampled again at screen resolution: **Sharp mode 7**, on by default (Pixel art section). |
 | Text boxes, menus, status bars | **Split-screen detection**: scanline bands that switch off the playfield's sprites (or 2+ layers) are UI and drawn flat. So is a mode 1 BG3 layer with the priority bit. |
 | Full-screen menus and shops | **Field setup**: the screen setup (BG mode plus where BG1 and BG2 keep their tilemaps in VRAM) the game has scrolled like a camera for half a second is field, and is remembered per game. Any other setup is a menu, drawn flat and whole like Classic, so menus that share the field's BG mode (Chrono Trigger's equipment screens) don't tilt either. |
 | Transparency, lighting, fog, water, shadows | Sub-screen colour math is replayed as additive/subtractive overlays, exactly as the hardware blends (the RPG game type bakes it into the layer instead, see below). |

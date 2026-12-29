@@ -43,6 +43,24 @@ npm run test:hostpads                                       # host controller st
 
 Browser tests (`tools/smoke.mjs`, `tools/screenshot.mjs`, `tools/gamepad-e2e.mjs`) need Playwright.
 
+### Library test (your own games)
+
+A test of every game in a library folder, grouped by game type (`<library>/rpg/`, `side-scroller/`,
+`fighter/`, `racer/`, `shooter/`, `beat-em-up/`, `puzzle-sports/`; anything else counts as unsorted).
+Each game runs from power-on and from every save state found for it (`<game>.states/*.state` next to
+the ROM, `<game>.srm` battery saves, and `--saves` for a copy of the server's save folder). No ROMs or
+game data belong in this repository.
+
+```sh
+# fast tier: emulation, scene decisions, side areas, speed (Node, no GPU); report.md + pictures
+node tools/library-test.mjs ~/games/library --saves ~/games/saves --out reports/today
+# 3D tier: the same start points in Chrome on a machine with a graphics card, over SSH
+tools/library-test-gpu.sh user@gpu-box ~/games/library reports/today both
+```
+
+The fast tier compares with the previous report in the same folder and exits with 2 when a run turned
+red. The fail rules and their thresholds are at the top of `tools/library-test.mjs`.
+
 ## Releases
 
 Maintainers tag a version on `main`; the Release workflow builds the core, the zip and the

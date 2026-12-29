@@ -69,6 +69,7 @@ const SECTIONS = [
     ['pixelFilter', 'Pixel filter (F6 cycles)', 'select', PIXEL_FILTER_ORDER.map((k) => [k, PIXEL_FILTERS[k]])],
     ['pixelScale', 'Filter scale', 'select', [[2, '2x'], [3, '3x'], [4, '4x'], [6, '6x'], [8, '8x (heavy)']], 'Higher is smoother and much heavier on the graphics chip.'],
     ['pixelSoft', 'Soften', 'check', null, 'Bilinear smoothing on top of the filter.'],
+    ['hdMode7', 'Sharp mode 7', 'check', null, 'World maps, flying and racing scenes (mode 7) are redrawn at screen resolution instead of upscaled.'],
   ]],
   ['Windows and menus', 'Text boxes, menus and status bars stay flat and sharp on top of the 3D scene.', [
     ['hudSplit', 'Detect text boxes and battle menus', 'check'],
@@ -230,7 +231,7 @@ export function buildPanel(root, getSettings, onChange) {
     }
     layerInputs.forEach(({ depth, slab }) => { depth.disabled = auto; slab.disabled = auto; });
     for (const [key, { el, out, kind }] of inputs) {
-      if (kind === 'check') el.checked = key === 'aspect' ? s.aspect === 'wide' : key === 'extend' ? s.extend !== false : !!s[key];
+      if (kind === 'check') el.checked = key === 'aspect' ? s.aspect === 'wide' : key === 'extend' ? s.extend !== false : key === 'hdMode7' ? s.hdMode7 !== false : !!s[key];
       else if (kind === 'select') el.value = key === 'pixelFilter' ? (s.smoothPixels === false ? 'none' : s.pixelFilter || 'scale2x') : String(s[key]);
       else {
         el.value = s[key];

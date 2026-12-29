@@ -41,6 +41,7 @@ const COMMON = {
   pixelScale: 4,       // 2, 3, 4, 6 or 8 (filters with fixed steps get as close as they can)
   pixelSoft: false,    // bilinear sampling of the (filtered) layers
   pixelFilter: 'scale2x',  // see PIXEL_FILTERS
+  hdMode7: true,       // mode 7 (world maps, flying, racing) drawn sharp at screen resolution (see shaders.js)
   fill: 0,             // 0..1: stretch the tilted playfield's rows out to the screen edges
   extend: true,       // show more of the map past the console's picture (see capture_render.hpp)
   resumeState: true,   // opening the game loads its most recent save state

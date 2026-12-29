@@ -42,7 +42,13 @@ uniform ivec4 uLineRows;      // first and last drawn line; z / w = 1: rows abov
 uniform sampler2D uMask;      // map extension: r = shown (eases in), g = r blurred (see MASK_FS)
 uniform ivec4 uScreen;        // the console's own picture (x0, y0, x1, y1; exclusive end): never faded
 uniform int uSoft;            // 1: soft room edges and outer border
+uniform int uHd;              // sharp mode 7: output pixels per capture pixel (0 = the normal decode)
+uniform usampler2D uVram;     // video memory, 256 x 128 RG8UI (r = low byte: mode 7 map, g = high: pixels)
+uniform usampler2D uCgram;    // palette, 256 x 1 RG8UI
 out vec4 outColor;
+
+// the capture pixel this fragment belongs to (several fragments per pixel in the sharp mode 7 pass)
+ivec2 fragXY() { return (uHd > 0 ? ivec2(gl_FragCoord.xy) / uHd : ivec2(gl_FragCoord.xy)) - uOff; }
 
 uint word(uvec4 t) { return t.r | (t.g << 8) | (t.b << 16) | (t.a << 24); }
 uint plane(int p, ivec2 xy) { return word(texelFetch(uPlanes, ivec2(xy.x + uOff.x, p * ${EXT.H} + xy.y + uOff.y), 0)); }
@@ -121,10 +127,73 @@ bool isHud(int slice, int x, int y, uint l0) {
 void decodeMain();
 void main() {
   decodeMain();
-  if(uSlice != ${SLICE.HUD}) outColor.rgb *= extensionShade(ivec2(gl_FragCoord.xy) - uOff);
+  if(uSlice != ${SLICE.HUD}) outColor.rgb *= extensionShade(fragXY());
 }
+
+// ---- sharp mode 7: the map sampled again at the fragment's own position (between capture pixels and
+// between lines) instead of once per capture pixel. Each line's matrix comes from the line words; the
+// position between two lines is interpolated when both are mode 7 and continue each other (a pseudo
+// 3D floor), as in bsnes-hd's perspective correction. Video memory and palette are as the frame ended.
+ivec2 s16(uint w) { return ivec2(int(w << 16) >> 16, int(w) >> 16); }
+int clip10(int v) { return (v & 0x2000) != 0 ? (v | ~0x3ff) : (v & 0x3ff); }
+bool lineIsM7(int row) {
+  int y = lineRow(row);
+  return ((lineWord(0, y) >> 24) & 7u) == 7u && ((lineWord(2, y) >> 16) & 1u) == 0u;
+}
+// map position (in map pixels, fractional) of capture column fx on capture row (row)
+vec2 m7Pos(int row, float fx) {
+  int y = lineRow(row);
+  ivec2 ab = s16(lineWord(7, y)), cd = s16(lineWord(8, y)), c = s16(lineWord(9, y)), o = s16(lineWord(10, y));
+  uint f = lineWord(12, y);
+  float sy = (f & 2u) != 0u ? 255.0 - float(row) : float(row);
+  int dx = clip10(o.x - c.x), dy = clip10(o.y - c.y);
+  float bx = float(ab.x * dx + ab.y * dy) + float(ab.y) * sy + float(c.x * 256);
+  float by = float(cd.x * dx + cd.y * dy) + float(cd.y) * sy + float(c.y * 256);
+  float sx = (f & 1u) != 0u ? 255.0 - fx : fx;
+  return vec2(bx + float(ab.x) * sx, by + float(cd.x) * sx) / 256.0;
+}
+uint vramLo(uint a) { return texelFetch(uVram, ivec2(int(a & 255u), int((a >> 8) & 127u)), 0).r; }
+uint vramHi(uint a) { return texelFetch(uVram, ivec2(int(a & 255u), int((a >> 8) & 127u)), 0).g; }
+// the palette index at this fragment for the mode 7 layer (layer 0: BG1, 1: BG2 with EXTBG), 0 for
+// transparent, -1 when the sharp path doesn't apply here (use the captured pixel)
+int m7Index(int layer, ivec2 xy) {
+  int y = lineRow(xy.y);
+  uint f = lineWord(12, y);
+  if(layer == 1 && (f & 16u) == 0u) return -1;           // BG2 only as EXTBG
+  if((f & (layer == 0 ? 32u : 64u)) != 0u) return -1;     // mosaic: keep the console's blocks
+  if(layer == 0 && ((lineWord(1, y) >> 19) & 1u) == 1u) return -1;  // direct colour
+  // Only where the console skips map pixels (more than about one map pixel per screen pixel: the far
+  // rows of a perspective floor, a zoomed-out map) does resampling add detail. Where the map is
+  // magnified (FF3's world map on foot, Zelda's map zoom: checked 2026-12-29) the pixel filter's
+  // rounded version of the captured pixels looks better than the map's own blocks.
+  ivec2 ab0 = s16(lineWord(7, y)), cd0 = s16(lineWord(8, y));
+  float stepX = length(vec2(float(ab0.x), float(cd0.x))), stepY = length(vec2(float(ab0.y), float(cd0.y)));
+  if(max(stepX, stepY) < 272.0) return -1;
+  vec2 sub = fract(gl_FragCoord.xy / float(uHd)) - 0.5;   // offset from the console's sample point
+  float fx = float(xy.x) + sub.x;
+  vec2 p = m7Pos(xy.y, fx);
+  int row2 = sub.y >= 0.0 ? xy.y + 1 : xy.y - 1;
+  if(lineIsM7(row2) && lineRow(row2) != y) {
+    vec2 q = m7Pos(row2, fx);
+    // a cut between two scenes (split screen) isn't interpolated
+    if(distance(m7Pos(xy.y, 128.0), m7Pos(row2, 128.0)) < 24.0) p = mix(p, q, abs(sub.y));
+  }
+  ivec2 pi = ivec2(floor(p));
+  bool outside = ((pi.x | pi.y) & ~0x3ff) != 0;
+  uint fill = (f >> 2) & 3u;
+  uint px = uint(pi.x) & 1023u, py = uint(pi.y) & 1023u;
+  uint character = fill == 3u && outside ? 0u : vramLo((py >> 3) * 128u + (px >> 3));
+  uint c = fill == 2u && outside ? 0u : vramHi((character << 6) | ((py & 7u) << 3) | (px & 7u));
+  if(layer == 1) {
+    if(int(c >> 7) != (uSlice & 1)) return 0;            // EXTBG: bit 7 is the pixel's priority
+    c &= 0x7fu;
+  }
+  return int(c);
+}
+vec3 cgramColor(int i) { uvec2 t = texelFetch(uCgram, ivec2(i, 0), 0).rg; return c555(t.r | (t.g << 8)); }
+
 void decodeMain() {
-  ivec2 xy = ivec2(gl_FragCoord.xy) - uOff;
+  ivec2 xy = fragXY();
   // outside what the core drew this frame: nothing
   if(xy.x < uValid.x || xy.y < uValid.y || xy.x >= uValid.z || xy.y >= uValid.w) { outColor = vec4(0.0); return; }
   // UI rows (battle windows, text boxes) go flat on top whole; under them the 3D layers show the field
@@ -224,6 +293,13 @@ void decodeMain() {
   }
   vec3 color = c555(px & 0x7fffu);
   float alpha = 1.0;
+  // sharp mode 7: this fragment's own map pixel (where the console's pixel showed this layer)
+  bool sharp = false;
+  if(uHd > 0 && layer <= 1 && ((l0 >> 24) & 7u) == 7u) {
+    int idx = m7Index(layer, xy);
+    if(idx == 0) { outColor = vec4(0.0); return; }
+    if(idx > 0) { color = cgramColor(idx); sharp = true; }
+  }
 
   // Baked colour math: the layer pixel that shows the blend carries the final colour, so translucent
   // water, shadows, light and fog stay on their own layer in 3D instead of floating as an overlay.
@@ -236,7 +312,12 @@ void decodeMain() {
       return;
     }
     if(layer == 4 && !iWin && winner <= 3) { outColor = vec4(0.0); return; }
-    if(iWin) color = finalColor;
+    if(iWin && sharp && !clip) {
+      // the console's blend, redone with this fragment's colour (the sub screen and fixed colour stay)
+      if(winnerMath) color = blendSub ? (subPixel ? colorMath(color, subColor, mathSub, halve) : colorMath(color, fixedColor, mathSub, false))
+                                      : colorMath(color, fixedColor, mathSub, halve);
+    }
+    else if(iWin) color = finalColor;
     else if(clip) color = vec3(0.0);
     outColor = vec4(color * brightness, 1.0);
     return;

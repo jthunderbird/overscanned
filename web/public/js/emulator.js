@@ -93,6 +93,10 @@ export class Emulator {
     return this.m.HEAPU32.subarray(ptr, ptr + CAPTURE_H * LINE_WORDS);
   }
   captureHeight() { return this.m._hd_capture_height(); }
+  // video memory (64 KB) and palette (512 bytes) as the frame ended, for sharp mode 7 (null on an
+  // older core)
+  vramBytes() { return this.m._hd_vram ? this.m.HEAPU8.subarray(this.m._hd_vram(), this.m._hd_vram() + 65536) : null; }
+  cgramBytes() { return this.m._hd_cgram ? this.m.HEAPU8.subarray(this.m._hd_cgram(), this.m._hd_cgram() + 512) : null; }
   // ---- map extension (see web/src/capture_render.hpp): the layers drawn past the console's picture.
   // Extended planes are EXT.W x EXT.H; capture pixel (0, 0) sits at (EXT.X, EXT.T).
   hasExtension() { return typeof this.m._hd_capture_ext_planes === 'function'; }

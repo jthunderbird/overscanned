@@ -722,7 +722,9 @@ async function showLibrary() {
   const items = [];
   if (emu?.loaded) items.push({ label: `▶ Back to ${state.title}`, activate: () => { $('#drop').hidden = true; input.uiPrev = ~0; last = performance.now(); } });
   if (lastGame && !emu?.loaded) {
-    const rom = lastGame.kind === 'server' ? roms.find((r) => r.path === lastGame.id) : null;
+    // a game moved to another folder of the library is still found by its file name
+    const file = (p) => String(p).split('/').pop();
+    const rom = lastGame.kind === 'server' ? roms.find((r) => r.path === lastGame.id) || roms.find((r) => file(r.path) === file(lastGame.id)) : null;
     if (rom) items.push({ label: `▶ Continue: ${lastGame.title}`, activate: () => loadServerRom(rom) });
   }
   for (const rom of roms) items.push({ label: rom.name, value: () => formatSize(rom.size), activate: () => loadServerRom(rom) });

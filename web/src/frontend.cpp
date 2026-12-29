@@ -280,6 +280,8 @@ EMSCRIPTEN_KEEPALIVE int hd_state_load(unsigned size) {
 // Implemented in capture_render.hpp (with snes9x_capture.cpp).
 EMSCRIPTEN_KEEPALIVE void* hd_capture_planes();
 EMSCRIPTEN_KEEPALIVE void* hd_capture_lines();
+EMSCRIPTEN_KEEPALIVE void* hd_vram();
+EMSCRIPTEN_KEEPALIVE void* hd_cgram();
 EMSCRIPTEN_KEEPALIVE void* hd_capture_sprites();
 EMSCRIPTEN_KEEPALIVE unsigned hd_capture_frame();
 EMSCRIPTEN_KEEPALIVE unsigned hd_capture_height();

@@ -345,6 +345,97 @@ export class DioramaRenderer {
     this.captureFrameId = (this.captureFrameId || 0) + 1;
     this.sprites = emu.sprites();
     this.findUsedSlices();
+    this.uploadMode7(emu);
+  }
+
+  // Sharp mode 7 needs the frame's video memory and palette: the lines showing mode 7 (first, last),
+  // or null when none does.
+  uploadMode7(emu) {
+    const L = this.lines;
+    let first = -1, last = -1;
+    for (let y = 1; y <= this.visible; y++) {
+      if (((L[y * LINE_WORDS] >>> 24) & 7) === 7 && !((L[y * LINE_WORDS + 2] >>> 16) & 1)) { if (first < 0) first = y; last = y; }
+    }
+    this.m7 = first < 0 ? null : { first, last };
+    const vram = first < 0 ? null : emu.vramBytes?.();
+    if (!vram) { this.m7 = null; return; }
+    const gl = this.gl;
+    this.vramTex ||= this.texture(256, 128, gl.RG8UI, gl.RG_INTEGER, gl.UNSIGNED_BYTE, gl.NEAREST);
+    this.cgramTex ||= this.texture(256, 1, gl.RG8UI, gl.RG_INTEGER, gl.UNSIGNED_BYTE, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, this.vramTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 128, gl.RG_INTEGER, gl.UNSIGNED_BYTE, vram);
+    gl.bindTexture(gl.TEXTURE_2D, this.cgramTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RG_INTEGER, gl.UNSIGNED_BYTE, emu.cgramBytes());
+  }
+
+  // Sharp mode 7: decodes the mode 7 layers again at `scale` output pixels per capture pixel, sampling
+  // the map at each output pixel (DECODE_FS m7Index), into the pixel filter's level (its BG1 / BG2
+  // slices, mode 7 rows only) or, with no filter, into a level of its own (every slice). Returns the
+  // level the scene samples.
+  sharpMode7(level, want) {
+    const gl = this.gl;
+    const s = level ? level.scale : want;
+    let target, layers, rows = true;
+    if (level) {
+      target = [...this.filterPool.values()].find((t) => t.tex === level.tex);
+      if (!target || target.w !== EXT.W * s || target.h !== EXT.H * s) return level;
+      layers = [0, 1, 2, 3];
+    } else {
+      if (!this.m7Level || this.m7Level.s !== s) {
+        if (this.m7Level) { gl.deleteTexture(this.m7Level.tex); for (const fb of this.m7Level.fbs) gl.deleteFramebuffer(fb); }
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, EXT.W * s, EXT.H * s, S.UPSCALED_SLICES);
+        for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const fbs = [];
+        for (let i = 0; i < S.UPSCALED_SLICES; i++) {
+          const fb = gl.createFramebuffer();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, i);
+          fbs.push(fb);
+        }
+        this.m7Level = { tex, fbs, s };
+      }
+      target = this.m7Level;
+      layers = [...Array(S.UPSCALED_SLICES).keys()];
+      rows = false;
+    }
+    const { p, u } = this.programs.decode;
+    gl.useProgram(p);  // keeps the uniforms decode() set this frame
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    this.bindTex(0, gl.TEXTURE_2D, this.planesTex);
+    this.bindTex(1, gl.TEXTURE_2D, this.linesTex);
+    this.bindTex(2, gl.TEXTURE_2D_ARRAY, this.fieldCache);
+    this.bindTex(3, gl.TEXTURE_2D, this.mask[this.maskCur].tex);
+    this.bindTex(4, gl.TEXTURE_2D, this.vramTex);
+    this.bindTex(5, gl.TEXTURE_2D, this.cgramTex);
+    gl.uniform1i(u.uVram, 4);
+    gl.uniform1i(u.uCgram, 5);
+    gl.uniform1i(u.uHd, s);
+    gl.bindVertexArray(this.emptyVao);
+    gl.viewport(0, 0, EXT.W * s, EXT.H * s);
+    const sc = this.scissorRect(s);
+    if (rows) {
+      // the mode 7 lines, and the extension rows that continue them
+      const e = this.ext;
+      const y0 = this.m7.first <= e.first && e.top ? e.r0 : this.m7.first;
+      const y1 = this.m7.last >= e.last && e.bottom ? e.r1 : this.m7.last + 1;
+      sc[1] = (y0 + EXT.T) * s; sc[3] = (y1 - y0) * s;
+    }
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(sc[0], sc[1], sc[2], sc[3]);
+    for (const l of layers) {
+      if (rows && !this.filterSlices?.[l]) continue;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbs[l]);
+      gl.uniform1i(u.uSlice, l);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.uniform1i(u.uHd, 0);
+    return { tex: target.tex, scale: s };
   }
 
   // Which BG/sprite slices have any pixel this frame. Empty ones (BG4 in mode 1, unused high-priority
@@ -614,6 +705,7 @@ export class DioramaRenderer {
     this.pixelSoft = soft;
     const want = [2, 3, 4, 6, 8].includes(settings.pixelScale) ? settings.pixelScale : 4;
     this.hiLevel = method !== 'none' ? this.upscale(method, want) : null;
+    if (settings.hdMode7 !== false && this.m7) this.hiLevel = this.sharpMode7(this.hiLevel, want);
     this.ensureTargets(cw, ch);
     settings = this.cameraLife(settings, time);
     settings = this.sceneMood(settings);
